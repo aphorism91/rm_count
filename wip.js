@@ -386,7 +386,7 @@ function drawSheet() {
       <div class="locs">${locs}</div>
       ${block || `${sheet.editing ? `<div class="editing"><span>입력 고치는 중 (이전 ${esc(sheet.editing.expr)}${isKg(sheet.editing) ? "kg" : "本"}${isKg(sheet.editing) ? "" : `, 길이 ${sheet.editing.len}mm 그대로`})</span><button data-act="canceledit">새로 입력으로</button></div>` : modeSeg}
       <div class="display wipdisp" id="disp">${dispHtml()}</div>
-      <div class="zonebox"><label for="zone">구역<small>TAG NO. · 필수</small></label><input id="zone" placeholder="예: 102" value="${esc(sheet.zone ?? "")}" maxlength="30" autocomplete="off"></div>
+      ${ZONE_ON ? `<div class="zonebox"><label for="zone">구역<small>TAG NO. · 필수</small></label><input id="zone" placeholder="예: 102" value="${esc(sheet.zone ?? "")}" maxlength="30" autocomplete="off"></div>` : ""}
       <div class="memo">${notes}<input id="note" placeholder="특이사항 (선택${it.notes && it.notes.length ? ", 위에서 고르거나 직접" : ""})" value="${esc(sheet.note)}" maxlength="40" autocomplete="off"></div>
       <div class="err" id="serr" style="color:var(--danger);font-size:13px;min-height:1em">${esc(sheet.err)}</div>
       <div class="keys">
@@ -426,10 +426,13 @@ function saveWip() {
   const note = ($("note")?.value || "").trim().slice(0, 40);
   sheet.note = note;
   // 구역(TAG NO.)은 꼭 넣는다 (원자재와 같음, 2026-11-25). 그 장소 직전 구역이 다음에도 미리 채워진다
-  const zone = ($("zone")?.value || "").trim().slice(0, 30);
-  sheet.zone = zone;
-  if (!zone) { sheet.err = "구역(TAG NO.)을 넣어야 저장됩니다."; updateDisp(); $("zone")?.focus(); return }
-  store.set("wip-zone-" + sheet.loc, zone);
+  let zone = sheet.editing?.zone || "";  // ZONE_ON 이 꺼져 있으면 구역은 받지 않는다(고칠 때 있던 구역은 그대로)
+  if (ZONE_ON) {
+    zone = ($("zone")?.value || "").trim().slice(0, 30);
+    sheet.zone = zone;
+    if (!zone) { sheet.err = "구역(TAG NO.)을 넣어야 저장됩니다."; updateDisp(); $("zone")?.focus(); return }
+    store.set("wip-zone-" + sheet.loc, zone);
+  }
   if (sheet.editing) {
     const e = sheet.editing;
     if (!(S.admin || e.by === S.me)) { toast("다른 사람이 입력한 기록은 고칠 수 없습니다"); return }
@@ -636,6 +639,8 @@ async function saveVis() {
   drawVis(); renderAll();
 }
 
+/* 구역(TAG NO.) 입력 켜기/끄기 (원자재 app.js 의 ZONE_ON 과 같이). 2026-11-30 일부 폰 문제로 끔 */
+const ZONE_ON = false;
 /* ---------- 구역별 실사표 인쇄 (print.js): 재공품 탭 입력을 장소·구역별로, 같은 품목·길이·특이사항은 한 줄로 ---------- */
 function printZones() {
   if (typeof window.openZonePrint !== "function") { toast("인쇄 화면을 불러오지 못했습니다. 새로고침 후 다시 눌러 주세요."); return }

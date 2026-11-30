@@ -457,6 +457,9 @@ function addEntry(data) {
   enqueue({ op: "add", entry });
   toast(`저장: ${locName(entry.loc)} ${fmtInt(entry.qty)}本`);
 }
+/* 구역(TAG NO.) 입력 켜기/끄기. 일부 폰에서 구역 칸 입력이 안 넘어가는 문제가 있어 2026-11-30 끔(사용자 요청, 이번 달은 예전처럼 메모 선택).
+ * 고친 뒤 true 로 바꾸면 구역 필수·메모 없음으로 돌아간다. 재공품(wip.js)의 ZONE_ON 도 같이 바꾼다. */
+const ZONE_ON = false;
 /* 구역별 실사표 인쇄 (print.js): 장소·구역마다 품목별로 입력식과 합계를 모은다. 같은 품목도 구역이 다르면 따로 */
 function printZones() {
   if (typeof window.openZonePrint !== "function") { toast("인쇄 화면을 불러오지 못했습니다. 새로고침 후 다시 눌러 주세요."); return }
@@ -1146,7 +1149,8 @@ function drawSheet() {
         <div class="expr" id="dexpr">${exprHtml()}</div>
         <div class="res" id="dres">${resHtml()}</div>
       </div>
-      <div class="zonebox"><label for="zone">구역<small>TAG NO. · 필수</small></label><input id="zone" placeholder="예: 102" value="${esc(sheet.zone ?? "")}" maxlength="30" autocomplete="off"></div>
+      ${ZONE_ON ? `<div class="zonebox"><label for="zone">구역<small>TAG NO. · 필수</small></label><input id="zone" placeholder="예: 102" value="${esc(sheet.zone ?? "")}" maxlength="30" autocomplete="off"></div>`
+        : `<div class="memo"><input id="memo" placeholder="메모 (선택: 섹터 1-11, 랙 위치 등)" value="${esc(sheet.memo)}"></div>`}
       <div class="keys">
         ${["7", "8", "9"].map(k => `<button class="k" data-k="${k}">${k}</button>`).join("")}<button class="k fn" data-k="back" aria-label="한 글자 지우기">⌫</button>
         ${["4", "5", "6"].map(k => `<button class="k" data-k="${k}">${k}</button>`).join("")}<button class="k op" data-k="×">×</button>
@@ -1174,13 +1178,14 @@ function saveSheet() {
   if (typeof val !== "number" || isNaN(val)) return;
   // 같은 값을 방금 저장했으면 한 번 경고하고, 한 번 더 누르면 저장한다
   if (!sheet.dup) { const d = findDup(val); if (d) { sheet.dup = d; updateDisplay(); return } }
-  // 메모 칸은 없앴다(2026-11-25). 예전 기록을 고칠 때는 있던 메모를 그대로 둔다
-  const memo = sheet.editing?.memo || "";
-  // 반기(6·12월) 조사는 구역(TAG NO.)을 꼭 넣는다. 다음 입력에도 같은 구역이 미리 채워진다(장소별로 이 폰에 기억)
-  // 구역(TAG NO.)은 매달 꼭 넣는다 (2026-11-25 사용자 요청, 처음엔 반기만이었음)
-  const zone = ($("zone")?.value || "").trim().slice(0, 30);
-  if (!zone) { toast("구역(TAG NO.)을 넣어야 저장됩니다"); $("zone")?.focus(); return }
-  store.set("rm-zone-" + sheet.loc, zone);
+  // ZONE_ON 이면 구역(TAG NO.) 필수·메모 없음, 아니면 예전처럼 메모(선택)만. 고칠 때 있던 메모·구역은 그대로 둔다
+  const memo = ZONE_ON ? (sheet.editing?.memo || "") : ($("memo")?.value || "").trim();
+  let zone = sheet.editing?.zone || "";
+  if (ZONE_ON) {
+    zone = ($("zone")?.value || "").trim().slice(0, 30);
+    if (!zone) { toast("구역(TAG NO.)을 넣어야 저장됩니다"); $("zone")?.focus(); return }
+    store.set("rm-zone-" + sheet.loc, zone);
+  }
   const expr = sheet.expr;
   if (sheet.editing) {
     const e = sheet.editing;
