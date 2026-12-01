@@ -3,8 +3,10 @@
  * 같은 품목이라도 구역이 다르면 따로 나온다.
  * 새 창(팝업)은 폰·설치된 앱에서 막히는 일이 많아서, 앱 화면 위에 전체 화면으로 띄우고 인쇄할 때는 이 표만 나가게 한다.
  *
- * openZonePrint({ title, month, headers, numCols, sections:[{loc, locName, locOrder, zone, rows:[[칸...]], total}] })
- *   headers: 표 머리글 (맨 앞 No, 맨 끝 '확인' 빈 칸이 저절로 붙는다)
+ * openZonePrint({ title, month, headers, numCols, sections:[{loc, locName, locOrder, zone, first, rows:[[칸...]], total}] })
+ *   rows 는 입력 한 건이 한 줄(입력한 시간순, 입력식 그대로). first = 그 구역 첫 입력 시각 ('입력한 순서' 정렬용)
+ *   headers: 표 머리글 (맨 앞 No 가 저절로 붙는다. '확인' 칸은 2026-12-01 사용자 요청으로 뺌)
+ *   who: 그 구역 입력자 이름들 → 구역 머리글 옆에 작게
  */
 (function () {
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -22,6 +24,7 @@
   #zonePrint .zh { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; border-bottom: 2px solid #111; padding-bottom: 3px; margin-bottom: 4px }
   #zonePrint .zh h2 { margin: 0; font-size: 16px; color: #111 } #zonePrint .zh h2 span { margin-left: 8px; padding: 1px 8px; border: 2px solid #111; border-radius: 4px; font-size: 15px }
   #zonePrint .zm { color: #444; font-size: 11px }
+  #zonePrint .zh h2 small.zw { margin-left: 8px; font-size: 11px; font-weight: 400; color: #555 }
   #zonePrint table { width: 100%; border-collapse: collapse; background: #fff; font-size: 12px }
   #zonePrint th, #zonePrint td { border: 1px solid #999; padding: 3px 5px; text-align: left; vertical-align: top; white-space: normal; color: #111 }
   #zonePrint th { background: #f0f0f0; font-weight: 700; font-size: 11px } #zonePrint td.num { text-align: right; font-family: Consolas, monospace; white-space: nowrap }
@@ -48,16 +51,18 @@
     const locs = [...new Map(secs.map(s => [s.loc, s.locName])).entries()];
     const now = new Date();
     const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    secs.forEach((s, i) => s.idx = i);
     const body = secs.map(s => `
-      <section class="zone on" data-loc="${esc(s.loc)}">
-        <div class="zh"><h2>${esc(s.locName)}<span>구역 ${esc(s.zone || "없음")}</span></h2><div class="zm">${esc(opt.title)} · ${esc(opt.month)} · ${s.rows.length}품목${s.total ? " · " + esc(s.total) : ""}</div></div>
-        <table><thead><tr><th class="n">No</th>${opt.headers.map(h => `<th>${esc(h)}</th>`).join("")}<th class="ck">확인</th></tr></thead>
-        <tbody>${s.rows.map((r, i) => `<tr><td class="n">${i + 1}</td>${r.map((c, j) => `<td class="${(opt.numCols || []).includes(j) ? "num" : ""}">${esc(c)}</td>`).join("")}<td class="ck"></td></tr>`).join("")}</tbody></table>
+      <section class="zone on" data-loc="${esc(s.loc)}" data-i="${s.idx}">
+        <div class="zh"><h2>${esc(s.locName)}<span>구역 ${esc(s.zone || "없음")}</span>${s.who ? `<small class="zw">입력 ${esc(s.who)}</small>` : ""}</h2><div class="zm">${esc(opt.title)} · ${esc(opt.month)} · ${s.rows.length}건${s.total ? " · " + esc(s.total) : ""}</div></div>
+        <table><thead><tr><th class="n">No</th>${opt.headers.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+        <tbody>${s.rows.map((r, i) => `<tr><td class="n">${i + 1}</td>${r.map((c, j) => `<td class="${(opt.numCols || []).includes(j) ? "num" : ""}">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>
       </section>`).join("") || `<p class="empty">구역이 들어간 입력이 없습니다.</p>`;
     const el = document.createElement("div");
     el.id = "zonePrint";
     el.innerHTML = `<div class="zp-bar"><b>${esc(opt.title)} 구역별 실사표</b><span>${esc(opt.month)} · 출력 ${stamp}</span>
       <label>장소 <select class="zp-loc"><option value="">전체</option>${locs.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join("")}</select></label>
+      <label>구역 순서 <select class="zp-ord"><option value="num">구역 번호순</option><option value="time">입력한 순서</option></select></label>
       <label><input type="checkbox" class="zp-pp"> 구역마다 새 쪽</label>
       <button class="zp-go">인쇄</button><button class="zp-x">닫기</button>
       <small>PC에서 열면 깔끔하게 인쇄됩니다. 인쇄 창에서 'PDF로 저장'도 됩니다. 같은 품목도 구역이 다르면 따로 나옵니다.</small></div>
@@ -65,6 +70,13 @@
     document.body.appendChild(el);
     el.querySelector(".zp-loc").onchange = e => el.querySelectorAll(".zone").forEach(z => { const on = !e.target.value || z.dataset.loc === e.target.value; z.classList.toggle("on", on); z.classList.toggle("off", !on) });
     el.querySelector(".zp-pp").onchange = e => el.classList.toggle("pp", e.target.checked);
+    // 구역 순서: 번호순(기본) / 그 구역에 처음 입력한 시각 순 (장소 순서는 그대로)
+    el.querySelector(".zp-ord").onchange = e => {
+      const byTime = e.target.value === "time";
+      const order = secs.slice().sort((a, b) => byTime ? (a.locOrder ?? 0) - (b.locOrder ?? 0) || String(a.first || "").localeCompare(String(b.first || "")) : a.idx - b.idx);
+      const main = el.querySelector("main");
+      order.forEach(s => { const n = main.querySelector(`.zone[data-i="${s.idx}"]`); if (n) main.appendChild(n) });
+    };
     // 이 화면이 떠 있는 동안에는 브라우저 메뉴로 인쇄해도 표만 나가게 한다
     const on = () => document.documentElement.classList.add("zp-printing");
     const off = () => document.documentElement.classList.remove("zp-printing");
@@ -72,5 +84,64 @@
     window.addEventListener("afterprint", off);
     el.querySelector(".zp-x").onclick = () => { el.remove(); off(); window.removeEventListener("beforeprint", on); window.removeEventListener("afterprint", off) };
     el.querySelector(".zp-go").onclick = () => { on(); window.print() };
+  };
+
+  /* 구역(TAG NO.) 정하기 키패드 (2026-12-01, 반기 실사용)
+   * 폰 기본 키보드를 띄우지 않고 앱 자체 키패드(숫자와 -)로만 받는다. 일부 폰에서 키보드 입력칸이 안 넘어가던 문제와
+   * 수량 칸에 구역을 잘못 넣는 실수를 막으려고, 구역은 입력 창이 아니라 이 창에서만 바꾼다.
+   * openZonePad({ title, place, current, recent:[...], onOk(zone) }) */
+  window.openZonePad = function (opt) {
+    document.getElementById("zonePad")?.remove();
+    let val = "";
+    const el = document.createElement("div");
+    el.id = "zonePad";
+    const keys = [["7", "8", "9", "back"], ["4", "5", "6", "-"], ["1", "2", "3", "clear"]];
+    const label = k => k === "back" ? "⌫" : k === "clear" ? "지움" : k;
+    const cls = k => k === "back" || k === "clear" ? "k fn" : k === "-" ? "k op" : "k";
+    const recent = (opt.recent || []).filter(z => z && z !== opt.current).slice(0, 8);
+    el.innerHTML = `<div class="scrim zpad-scrim" data-zact="x"></div>
+      <div class="zpad" role="dialog" aria-modal="true" aria-label="구역 정하기">
+        <div class="zpad-h"><div><b>${esc(opt.title || "구역 정하기")}</b><small>${esc(opt.place || "")}</small></div><button class="zpad-x" data-zact="x" aria-label="닫기">✕</button></div>
+        <div class="zpad-disp"><span>구역</span><b id="zpVal"></b></div>
+        ${opt.current ? `<div class="zpad-cur">지금 구역 <b>${esc(opt.current)}</b> · 그대로 두려면 [닫기]</div>` : `<div class="zpad-cur">꼬리표(TAG)에 적힌 구역 번호를 넣으세요</div>`}
+        ${recent.length ? `<div class="zpad-recent"><span>최근</span>${recent.map(z => `<button class="chip" data-zpick="${esc(z)}">${esc(z)}</button>`).join("")}</div>` : ""}
+        <div class="keys">${keys.map(r => r.map(k => `<button class="${cls(k)}" data-zk="${k}">${label(k)}</button>`).join("")).join("")}
+          <button class="k" data-zk="0">0</button><button class="k save" data-zact="ok" style="grid-column: span 3">확인</button></div>
+      </div>`;
+    document.body.appendChild(el);
+    const draw = () => {
+      el.querySelector("#zpVal").innerHTML = val ? esc(val) : `<i>${opt.current ? esc(opt.current) + " →" : "예: 102"}</i>`;
+      el.querySelector('[data-zact="ok"]').disabled = !val;
+    };
+    const close = () => { el.remove(); document.removeEventListener("keydown", onKey, true) };
+    const ok = z => { z = String(z || "").trim().slice(0, 30); if (!z) return; close(); opt.onOk && opt.onOk(z) };
+    const press = k => {
+      if (k === "back") val = val.slice(0, -1);
+      else if (k === "clear") val = "";
+      else if (k === "-") { if (val && !val.endsWith("-") && val.length < 30) val += "-" }
+      else if (val.length < 30) val += k;
+      draw();
+    };
+    el.addEventListener("click", ev => {
+      ev.stopPropagation();
+      const t = ev.target.closest("[data-zk], [data-zact], [data-zpick]");
+      if (!t) return;
+      if (t.dataset.zk) press(t.dataset.zk);
+      else if (t.dataset.zpick) ok(t.dataset.zpick);
+      else if (t.dataset.zact === "ok") ok(val);
+      else if (t.dataset.zact === "x") close();
+    });
+    // PC 키보드도 받는다 (뒤의 입력 창 키패드로 새지 않게 먼저 가로챈다)
+    function onKey(ev) {
+      const m = { Backspace: "back", Delete: "clear", "-": "-" };
+      if (/^\d$/.test(ev.key)) press(ev.key);
+      else if (m[ev.key]) press(m[ev.key]);
+      else if (ev.key === "Enter") ok(val);
+      else if (ev.key === "Escape") close();
+      else return;
+      ev.preventDefault(); ev.stopPropagation();
+    }
+    document.addEventListener("keydown", onKey, true);
+    draw();
   };
 })();

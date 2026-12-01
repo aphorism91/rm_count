@@ -310,3 +310,30 @@ html.big body { zoom: 1.2 }
 .zonebox label small { font-weight: 400; font-size: 11px; color: var(--muted) }
 .zonebox input { width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 6px; padding: 8px 10px; font: inherit; font-size: 17px; font-family: var(--font-num) }
 .ztag { color: var(--hl); font-family: var(--font-body); font-size: 12px }
+
+/* 반기 실사 구역(TAG NO.): 품목 목록 위 '지금 구역' 줄, 입력 창 안 구역 표시, 구역 키패드 (2026-12-01) */
+.zonebar { margin-top: 8px; display: flex; align-items: center; gap: 10px; border: 2px solid var(--hl); border-radius: 10px; padding: 8px 12px; background: var(--surface) }
+.zonebar .zl { font-size: 13px; color: var(--muted); line-height: 1.2 }
+.zonebar .zl small { display: block; font-size: 11px }
+.zonebar .zv { flex: 1; font-family: var(--font-num); font-size: 26px; font-weight: 700; color: var(--hl); overflow-wrap: anywhere }
+.zonebar.empty .zv { font-family: var(--font-body); font-size: 16px; color: var(--danger) }
+.zonebar button { flex: none; border: 0; background: var(--hl); color: #fff; border-radius: 8px; padding: 9px 12px; font-size: 14px; font-weight: 700 }
+.zoneline { margin-top: 8px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--hl); border-radius: 8px; padding: 6px 10px; font-size: 14px; color: var(--muted) }
+.zoneline b { font-family: var(--font-num); font-size: 18px; color: var(--hl) }
+.zoneline.empty b { font-family: var(--font-body); font-size: 14px; color: var(--danger) }
+.zoneline button { margin-left: auto; border: 1px solid var(--hl); background: none; color: var(--hl); border-radius: 6px; padding: 4px 10px; font-size: 13px; font-weight: 700 }
+#zonePad .zpad-scrim { z-index: 32 }
+.zpad { position: fixed; left: 0; right: 0; bottom: 0; z-index: 33; background: var(--surface); border-radius: 14px 14px 0 0; padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px)); max-width: 560px; margin: 0 auto; border-top: 3px solid var(--hl) }
+.zpad-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px }
+.zpad-h b { font-size: 17px; color: var(--hl) }
+.zpad-h small { display: block; font-size: 13px; color: var(--muted) }
+.zpad-x { border: 0; background: var(--key); color: var(--fg); border-radius: 8px; width: 40px; height: 40px; font-size: 18px }
+.zpad-disp { margin-top: 10px; display: flex; align-items: center; gap: 12px; border: 2px solid var(--hl); border-radius: 10px; padding: 8px 12px; background: var(--bg); min-height: 60px }
+.zpad-disp span { font-size: 14px; color: var(--muted) }
+.zpad-disp b { font-family: var(--font-num); font-size: 30px; color: var(--hl) }
+.zpad-disp b i { font-style: normal; font-size: 18px; color: var(--muted); font-weight: 500 }
+.zpad-cur { margin-top: 6px; font-size: 13px; color: var(--muted) }
+.zpad-cur b { color: var(--fg); font-family: var(--font-num) }
+.zpad-recent { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: var(--muted) }
+.zpad-recent .chip { font-family: var(--font-num); font-size: 15px; color: var(--fg); padding: 6px 12px }
+.zpad .k.save { background: var(--hl) }

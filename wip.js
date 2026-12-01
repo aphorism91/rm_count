@@ -244,7 +244,7 @@ function renderWip() {
   if (S.filt === "done") items = items.filter(it => tally.has(it.key));
   const groups = [...new Set(items.map(i => i.grp))];
   const nDone = S.items.filter(it => tally.has(it.key)).length;
-  $("view").innerHTML = `${lockBar()}${nHidden ? `<div class="hidenote">${esc(LOC[S.loc])}에 없는 품목 ${nHidden}개는 목록에서 숨겼습니다. 검색하면 나옵니다.</div>` : ""}
+  $("view").innerHTML = `${lockBar()}${zoneOn() && writable() ? zoneBarHtml(S.loc) : ""}${nHidden ? `<div class="hidenote">${esc(LOC[S.loc])}에 없는 품목 ${nHidden}개는 목록에서 숨겼습니다. 검색하면 나옵니다.</div>` : ""}
     <div class="search"><input id="q" type="search" placeholder="품명·규격 검색 (예: 시트바 59.5)" value="${esc(S.q)}" autocomplete="off">
       <button type="button" id="grpBtn" class="grpbtn" aria-haspopup="dialog">${esc(S.grp ? grpLabel(S.grp) : "전체 품명")}<span aria-hidden="true">▾</span></button></div>
     <div class="filters"><button class="chip" data-filt="all" aria-pressed="${S.filt !== "done"}">전체</button><button class="chip" data-filt="done" aria-pressed="${S.filt === "done"}">이 장소 입력됨 ${nDone}</button></div>
@@ -279,8 +279,10 @@ let sheet = null;  // {key, loc, mode:"len"|"kg", fld:"len"|"qty", len, qty, kg,
 function openSheet(key) {
   const it = itemByKey(key); if (!it) return;
   sheet = { key, loc: S.loc, mode: it.kgOnly ? "kg" : "len", fld: it.fixLen ? "qty" : "len",
-    len: it.fixLen ? String(it.fixLen) : "", qty: "", kg: "", note: "", zone: store.get("wip-zone-" + S.loc, ""), err: "", fresh: true };
+    len: it.fixLen ? String(it.fixLen) : "", qty: "", kg: "", note: "", zone: "", err: "", fresh: true };
   drawSheet();
+  // 반기 실사인데 이 장소 구역을 아직 안 정했으면 구역 키패드부터 띄운다
+  if (zoneOn() && sheetWritable() && !curZone(sheet.loc)) { const loc = sheet.loc; pickZone(loc, "", z => setZone(loc, z)) }
 }
 function closeSheet() { sheet = null; $("sheetRoot").innerHTML = "" }
 const sheetWritable = () => canWrite(sheet.loc) && !isLocked(sheet.loc);
@@ -386,7 +388,7 @@ function drawSheet() {
       <div class="locs">${locs}</div>
       ${block || `${sheet.editing ? `<div class="editing"><span>입력 고치는 중 (이전 ${esc(sheet.editing.expr)}${isKg(sheet.editing) ? "kg" : "本"}${isKg(sheet.editing) ? "" : `, 길이 ${sheet.editing.len}mm 그대로`})</span><button data-act="canceledit">새로 입력으로</button></div>` : modeSeg}
       <div class="display wipdisp" id="disp">${dispHtml()}</div>
-      ${ZONE_ON ? `<div class="zonebox"><label for="zone">구역<small>TAG NO. · 필수</small></label><input id="zone" placeholder="예: 102" value="${esc(sheet.zone ?? "")}" maxlength="30" autocomplete="off"></div>` : ""}
+      ${zoneOn() ? zoneLineHtml() : ""}
       <div class="memo">${notes}<input id="note" placeholder="특이사항 (선택${it.notes && it.notes.length ? ", 위에서 고르거나 직접" : ""})" value="${esc(sheet.note)}" maxlength="40" autocomplete="off"></div>
       <div class="err" id="serr" style="color:var(--danger);font-size:13px;min-height:1em">${esc(sheet.err)}</div>
       <div class="keys">
@@ -425,13 +427,16 @@ function saveWip() {
   if (!v.ok) { sheet.err = sheet.mode === "kg" ? "중량을 넣어 주세요." : !v.lenOk ? "길이를 mm 숫자로 넣어 주세요." : "수량을 넣어 주세요."; updateDisp(); return }
   const note = ($("note")?.value || "").trim().slice(0, 40);
   sheet.note = note;
-  // 구역(TAG NO.)은 꼭 넣는다 (원자재와 같음, 2026-11-25). 그 장소 직전 구역이 다음에도 미리 채워진다
-  let zone = sheet.editing?.zone || "";  // ZONE_ON 이 꺼져 있으면 구역은 받지 않는다(고칠 때 있던 구역은 그대로)
-  if (ZONE_ON) {
-    zone = ($("zone")?.value || "").trim().slice(0, 30);
-    sheet.zone = zone;
-    if (!zone) { sheet.err = "구역(TAG NO.)을 넣어야 저장됩니다."; updateDisp(); $("zone")?.focus(); return }
-    store.set("wip-zone-" + sheet.loc, zone);
+  // 반기 실사면 구역(TAG NO.) 필수: 새로 넣을 때는 '지금 구역', 고칠 때는 그 기록의 구역. 그 밖의 달은 받지 않는다(있던 구역은 그대로)
+  let zone = sheet.editing?.zone || "";
+  if (zoneOn()) {
+    zone = sheet.editing ? (sheet.zone || "") : curZone(sheet.loc);
+    if (!zone) {
+      sheet.err = "구역을 먼저 정해 주세요."; updateDisp();
+      const loc = sheet.loc;
+      pickZone(loc, "", z => sheet && sheet.editing ? (sheet.zone = z, drawSheet()) : setZone(loc, z));
+      return;
+    }
   }
   if (sheet.editing) {
     const e = sheet.editing;
@@ -449,10 +454,10 @@ function saveWip() {
   }
   sheet.dup = null; sheet.lenWarn = null;
   if (sheet.mode === "kg") {
-    addEntry({ loc: sheet.loc, grp: it.grp, spec: it.spec, len: null, code: "kg", expr: sheet.kg, qty: v.kg, memo: note, zone }, `저장: ${itemLabel(it)} ${fmt1(v.kg)}kg`);
+    addEntry({ loc: sheet.loc, grp: it.grp, spec: it.spec, len: null, code: "kg", expr: sheet.kg, qty: v.kg, memo: note, zone }, `저장: ${zone ? `구역 ${zone} · ` : ""}${itemLabel(it)} ${fmt1(v.kg)}kg`);
     sheet.kg = "";
   } else {
-    addEntry({ loc: sheet.loc, grp: it.grp, spec: it.spec, len: v.len, code: "", expr: sheet.qty, qty: v.qty, memo: note, zone }, `저장: ${v.len}mm ${fmtInt(v.qty)}本`);
+    addEntry({ loc: sheet.loc, grp: it.grp, spec: it.spec, len: v.len, code: "", expr: sheet.qty, qty: v.qty, memo: note, zone }, `저장: ${zone ? `구역 ${zone} · ` : ""}${v.len}mm ${fmtInt(v.qty)}本`);
     sheet.qty = "";
     if (!it.fixLen) { sheet.len = ""; sheet.fld = "len" }
   }
@@ -639,29 +644,55 @@ async function saveVis() {
   drawVis(); renderAll();
 }
 
-/* 구역(TAG NO.) 입력 켜기/끄기 (원자재 app.js 의 ZONE_ON 과 같이). 2026-11-30 일부 폰 문제로 끔 */
-const ZONE_ON = false;
+/* 구역(TAG NO.): 반기 실사(6월말·12월말)의 재공품 탭에만 받는다 (원자재 app.js 와 같은 방식, 2026-12-01).
+ * 품목 목록 위 '지금 구역' 줄에서 앱 키패드(print.js openZonePad)로 정하고, 그 장소에서 저장하는 입력에 저절로 붙는다.
+ * 입력 창에는 글자로만 보이고, 기록을 [수정]할 때만 바꿀 수 있다. 비규격·공장 밖은 구역을 받지 않는다. */
+const zoneOn = () => /-(06|12)$/.test(S.month || "") && S.sheet === "wip";
+const zoneKey = loc => `wip-zone-${S.month}-${loc}`;
+const curZone = loc => store.get(zoneKey(loc), "");
+function recentZones(loc) {
+  const seen = new Set();
+  return active().filter(e => e.loc === loc && e.zone).sort((a, b) => String(b.ts).localeCompare(String(a.ts)))
+    .map(e => e.zone).filter(z => !seen.has(z) && seen.add(z));
+}
+function pickZone(loc, cur, onOk) {
+  if (typeof window.openZonePad !== "function") { toast("구역 키패드를 불러오지 못했습니다. 앱을 닫았다가 다시 열어 주세요."); return }
+  window.openZonePad({ title: "구역(TAG NO.) 정하기", place: `재공품 ${LOC[loc] || loc} · ${monthLabel(S.month)}`, current: cur, recent: recentZones(loc), onOk });
+}
+function setZone(loc, z) {
+  store.set(zoneKey(loc), z);
+  if (S.tab === "input") renderView();
+  if (sheet) drawSheet();
+  toast(`${LOC[loc] || loc} 지금 구역: ${z}`);
+}
+function zoneBarHtml(loc) {
+  const z = curZone(loc);
+  return `<div class="zonebar${z ? "" : " empty"}"><span class="zl">지금 구역<small>TAG NO.</small></span><b class="zv">${z ? esc(z) : "아직 안 정함"}</b><button data-act="zonebar">${z ? "구역 바꾸기" : "구역 정하기"}</button></div>`;
+}
+function zoneLineHtml() {
+  const z = sheet.editing ? sheet.zone : curZone(sheet.loc);
+  const btn = sheet.editing ? `<button data-act="zedit">구역 바꾸기</button>` : z ? "" : `<button data-act="zset">구역 정하기</button>`;
+  return `<div class="zoneline${z ? "" : " empty"}"><span>구역</span><b>${z ? esc(z) : "아직 안 정함"}</b>${btn}</div>`;
+}
 /* ---------- 구역별 실사표 인쇄 (print.js): 재공품 탭 입력을 장소·구역별로, 같은 품목·길이·특이사항은 한 줄로 ---------- */
 function printZones() {
   if (typeof window.openZonePrint !== "function") { toast("인쇄 화면을 불러오지 못했습니다. 새로고침 후 다시 눌러 주세요."); return }
-  const order = new Map(S.items.map((it, i) => [it.key, i]));
+  // 입력 한 건이 한 줄, 입력한 시간 순서대로, 입력식은 넣은 그대로 (원자재와 같음, 2026-12-01)
   const groups = new Map();
   for (const e of active()) {
     if (sheetOf(e) !== "wip") continue;
     const gk = e.loc + "|" + (e.zone || "");
-    if (!groups.has(gk)) groups.set(gk, new Map());
-    const ik = `${itemKey(e)}|${isKg(e) ? "kg" : e.len}|${e.memo || ""}`;
-    const g = groups.get(gk), x = g.get(ik) || { e, exprs: [], qty: 0, by: new Set() };
-    x.exprs.push(e.expr); x.qty += e.qty; x.by.add(e.by || ""); g.set(ik, x);
+    if (!groups.has(gk)) groups.set(gk, []);
+    groups.get(gk).push(e);
   }
   const locOrder = SHEETS[0].locs;
-  const sections = [...groups.entries()].map(([gk, g]) => {
+  const sections = [...groups.entries()].map(([gk, list]) => {
     const [loc, zone] = gk.split("|");
-    const list = [...g.values()].sort((a, b) => (order.get(itemKey(a.e)) ?? 1e9) - (order.get(itemKey(b.e)) ?? 1e9) || isKg(a.e) - isKg(b.e) || (a.e.len || 0) - (b.e.len || 0));
-    const rows = list.map(x => { const it = itemByKey(itemKey(x.e)); return [x.e.grp, it ? itemLabel(it) : x.e.spec, isKg(x.e) ? "중량" : `${x.e.len} mm`, x.e.memo || "", x.exprs.join(" + "), isKg(x.e) ? fmt1(x.qty) + " kg" : fmtInt(x.qty) + "本", [...x.by].join(", ")] });
-    return { loc, locName: LOC[loc] || loc, locOrder: locOrder.indexOf(loc), zone, rows };
+    list.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
+    const rows = list.map(e => { const it = itemByKey(itemKey(e)); return [fmtTime(e.ts), e.grp, it ? itemLabel(it) : e.spec, isKg(e) ? "중량" : `${e.len} mm`, e.memo || "", e.expr, isKg(e) ? fmt1(e.qty) + " kg" : fmtInt(e.qty) + "本"] });
+    return { loc, locName: LOC[loc] || loc, locOrder: locOrder.indexOf(loc), zone, first: list[0]?.ts || "", who: [...new Set(list.map(e => e.by || ""))].filter(Boolean).join(", "), rows };
   });
-  window.openZonePrint({ title: "진천2 재공품", month: monthLabel(S.month), headers: ["품명", "규격", "길이", "특이사항", "입력", "수량", "입력자"], numCols: [5], sections });
+  window.openZonePrint({ title: "진천2 재공품", month: monthLabel(S.month), headers: ["입력 시각", "품명", "규격", "길이", "특이사항", "입력식", "수량"], numCols: [6], sections });
 }
 
 /* ---------- 대화창: 잠금·해제·관리자·담당자 ---------- */
@@ -755,7 +786,7 @@ document.addEventListener("click", ev => {
   if (d.k) { if (d.k === "back" && lpDone()) return; press(d.k); return }
   if (d.fld) { if (!(sheet.editing && d.fld === "len")) { sheet.fld = d.fld; updateDisp() } return }
   if (d.edit) { const e = S.entries.find(x => x.id === d.edit); if (e && sheet) startEdit(e); return }
-  if (d.sloc) { sheet.loc = d.sloc; S.loc = d.sloc; if (!sheet.editing) sheet.zone = store.get("wip-zone-" + d.sloc, ""); store.set("wip-loc-" + S.sheet, S.loc); renderLocBar(); renderView(); drawSheet(); return }
+  if (d.sloc) { sheet.loc = d.sloc; S.loc = d.sloc; store.set("wip-loc-" + S.sheet, S.loc); renderLocBar(); renderView(); drawSheet(); return }
   if (d.note !== undefined) { sheet.note = sheet.note === d.note ? "" : d.note; const n = $("note"); if (n) n.value = sheet.note; document.querySelectorAll("[data-note]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.note === sheet.note))); return }
   if (d.kind) { S.scrapKind = d.kind; renderView(); return }
   if (d.site) { S.nsSite = d.site; renderView(); $("nsKg")?.focus(); return }
@@ -780,6 +811,9 @@ document.addEventListener("click", ev => {
     case "adminoff": adminOff("관리자 모드를 껐습니다"); return;
     case "visopen": openVis(); return;
     case "zoneprint": printZones(); return;
+    case "zonebar": { const loc = S.loc; pickZone(loc, curZone(loc), z => setZone(loc, z)); return }
+    case "zedit": if (sheet) pickZone(sheet.loc, sheet.zone, z => { if (sheet) { sheet.zone = z; drawSheet() } }); return;
+    case "zset": if (sheet) { const loc = sheet.loc; pickZone(loc, "", z => setZone(loc, z)) } return;
     case "visclose": closeVis(); return;
     case "vissave": saveVis(); return;
   }
@@ -797,7 +831,6 @@ document.addEventListener("input", ev => {
   if (ev.target.id === "q") { S.q = ev.target.value; const pos = ev.target.selectionStart; renderView(); const q = $("q"); q.focus(); q.setSelectionRange(pos, pos) }
   if (ev.target.id === "nsSite") S.nsSite = ev.target.value;
   if (ev.target.id === "visq" && vis) { vis.q = ev.target.value; drawVisList() }
-  if (ev.target.id === "zone" && sheet) sheet.zone = ev.target.value;
   if (ev.target.id === "note" && sheet) { sheet.note = ev.target.value; document.querySelectorAll("[data-note]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.note === sheet.note.trim()))) }
 });
 document.addEventListener("keydown", ev => {
