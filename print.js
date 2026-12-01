@@ -103,7 +103,7 @@
       <div class="zpad" role="dialog" aria-modal="true" aria-label="구역 정하기">
         <div class="zpad-h"><div><b>${esc(opt.title || "구역 정하기")}</b><small>${esc(opt.place || "")}</small></div><button class="zpad-x" data-zact="x" aria-label="닫기">✕</button></div>
         <div class="zpad-disp"><span>구역</span><b id="zpVal"></b></div>
-        ${opt.current ? `<div class="zpad-cur">지금 구역 <b>${esc(opt.current)}</b> · 그대로 두려면 [닫기]</div>` : `<div class="zpad-cur">꼬리표(TAG)에 적힌 구역 번호를 넣으세요</div>`}
+        ${opt.current ? `<div class="zpad-cur">지금 구역 <b>${esc(opt.current)}</b> · 그대로 두려면 [닫기]</div>` : `<div class="zpad-cur">담당자가 정한 구역 번호를 넣으세요 (꼬리표 대신)</div>`}
         ${recent.length ? `<div class="zpad-recent"><span>최근</span>${recent.map(z => `<button class="chip" data-zpick="${esc(z)}">${esc(z)}</button>`).join("")}</div>` : ""}
         <div class="keys">${keys.map(r => r.map(k => `<button class="${cls(k)}" data-zk="${k}">${label(k)}</button>`).join("")).join("")}
           <button class="k" data-zk="0">0</button><button class="k save" data-zact="ok" style="grid-column: span 3">확인</button></div>
