@@ -93,10 +93,15 @@ async function apiGet(params) {
   Object.entries({ ...params, code: S.code }).forEach(([k, v]) => u.searchParams.set(k, v));
   return (await fetch(u, { cache: "no-store" })).json();
 }
-async function apiPost(body) {
-  const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ admin: S.admin || undefined, pin: S.pin || undefined, ...body, code: S.code }) });
-  return r.json();
+/* 통신이 멈춘 채 걸려 있으면 ms(기본 30초) 뒤 끊는다 → 보내기가 영영 멈춰 있지 않고 다음에 다시 보낸다 (2026-12-09) */
+async function apiPost(body, ms = 30000) {
+  const ac = typeof AbortController === "function" ? new AbortController() : null;
+  const t = ac ? setTimeout(() => ac.abort(), ms) : null;
+  try {
+    const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ admin: S.admin || undefined, pin: S.pin || undefined, ...body, code: S.code }), signal: ac ? ac.signal : undefined });
+    return await r.json();
+  } finally { clearTimeout(t) }
 }
 const ERR = {
   admin: "관리자 코드가 맞지 않습니다.", noadmin: "관리자 코드가 아직 설정되지 않았습니다.",
@@ -137,30 +142,51 @@ S.outbox = store.get("wip-outbox", []);
 S.rejected = store.get("wip-rejected", []);
 function saveOutbox() { store.set("wip-outbox", S.outbox); store.set("wip-rejected", S.rejected) }
 function enqueue(op) { op.q = newId(); S.outbox.push(op); saveOutbox(); mergeAndRender(true); flush() }
+/* 폰에 쌓인 입력 보내기: BATCH 건씩 한꺼번에(Code.gs action "batch") 보낸다 (원자재 app.js 와 같음, 2026-12-09).
+ * 저장소가 예전 Code.gs 라 batch 를 모르면 예전처럼 한 건씩. 보내는 동안 위 알림줄에 남은 건수가 줄어든다 */
+const BATCH = 50;
+const opBody = op => op.op === "add" ? { op: "add", entry: op.entry }
+  : op.op === "edit" ? { op: "edit", id: op.id, expr: op.expr, qty: op.qty, memo: op.memo, zone: op.zone, by: op.by }
+  : { op: "del", id: op.id, by: op.by };
 async function flush() {
   if (S.sending || !API || !S.code) return;
-  S.sending = true;
+  S.sending = true; renderBanners();
   let sent = 0, failed = false;
+  const one = (op, j) => {
+    if (j.ok !== false) return;
+    if (j.error === "locked" || j.error === "notmgr") { S.rejected.push(op); toast(j.error === "locked" ? "잠긴 장소라 저장하지 못한 입력이 있습니다" : "담당 장소가 아니라 저장하지 못한 입력이 있습니다") }
+    else if (j.error === "owner") toast("다른 사람이 입력한 기록은 고치거나 삭제할 수 없습니다");
+    else toast(`한 건을 저장하지 못했습니다 (${j.error}).`);
+  };
   try {
     while (S.outbox.length) {
-      const op = S.outbox[0];
+      const batch = !S.noBatch;
+      const ops = S.outbox.slice(0, batch ? BATCH : 1);
       let j;
       try {
-        j = op.op === "add" ? await apiPost({ action: "add", entry: op.entry })
-          : op.op === "edit" ? await apiPost({ action: "edit", id: op.id, expr: op.expr, qty: op.qty, memo: op.memo, zone: op.zone, by: op.by })
-          : await apiPost({ action: "del", id: op.id, by: op.by });
-      }
-      catch { failed = true; break }
-      if (j.ok === false && (j.error === "code" || j.error === "wait" || j.error === "pin" || j.error === "nopin")) {
-        toast((ERR[j.error] || "현장 코드가 맞지 않습니다.") + " 원자재 화면에서 다시 로그인해 주세요. (보내지 못한 입력은 이 폰에 남아 있습니다)"); failed = true; break
-      }
-      if (j.ok === false && (j.error === "admin" || j.error === "noadmin") && S.admin) { adminOff("관리자 코드가 맞지 않아 관리자 모드를 껐습니다"); continue }
-      if (j.ok === false && (j.error === "locked" || j.error === "notmgr")) { S.rejected.push(op); toast(j.error === "locked" ? "잠긴 장소라 저장하지 못한 입력이 있습니다" : "담당 장소가 아니라 저장하지 못한 입력이 있습니다") }
-      else if (j.ok === false && j.error === "owner") toast("다른 사람이 입력한 기록은 고치거나 삭제할 수 없습니다");
-      else if (j.ok === false) toast(`한 건을 저장하지 못했습니다 (${j.error}).`);
-      S.outbox.shift(); saveOutbox(); sent++;
+        if (batch) j = await apiPost({ action: "batch", ops: ops.map(opBody) }, 90000);
+        else { const b = opBody(ops[0]); b.action = b.op; delete b.op; j = await apiPost(b) }
+      } catch { failed = true; break }  // 통신 실패·시간 초과: 대기열에 그대로 두고 다음에 다시 보낸다
+      let n = 0;
+      if (j.ok === false) {
+        if (j.error === "code" || j.error === "wait" || j.error === "pin" || j.error === "nopin") {
+          toast((ERR[j.error] || "현장 코드가 맞지 않습니다.") + " 원자재 화면에서 다시 로그인해 주세요. (보내지 못한 입력은 이 폰에 남아 있습니다)"); failed = true; break
+        }
+        if ((j.error === "admin" || j.error === "noadmin") && S.admin) { adminOff("관리자 코드가 맞지 않아 관리자 모드를 껐습니다"); continue }
+        if (batch && (j.error === "action" || j.error === "entry")) { S.noBatch = true; continue }  // 예전 저장소: 한 건씩
+        if (batch) { failed = true; toast(`보내지 못했습니다 (${j.error}). 잠시 뒤 다시 보냅니다.`); break }
+        one(ops[0], j); n = 1;
+      } else if (batch) {
+        const res = Array.isArray(j.results) ? j.results : [];
+        n = Math.min(ops.length, res.length);
+        for (let i = 0; i < n; i++) one(ops[i], res[i] || {});
+        if (!n) { failed = true; break }
+      } else n = 1;
+      const done = new Set(ops.slice(0, n));
+      S.outbox = S.outbox.filter(o => !done.has(o)); saveOutbox(); sent += n;
+      renderBanners();
     }
-  } finally { S.sending = false }
+  } finally { S.sending = false; renderBanners() }
   S.online = !failed;
   if (sent) await refresh(); else mergeAndRender();
 }
@@ -200,7 +226,9 @@ function renderLocBar() {
 function renderBanners() {
   const b = [];
   if (!S.code || !S.me) b.push(`<div class="banner warn"><span>원자재 화면에서 먼저 로그인(현장 코드·이름·PIN)해 주세요.</span><a class="formlink" href="./">로그인</a></div>`);
-  if (S.outbox.length) b.push(`<div class="banner info"><span>아직 보내지 못한 입력 ${S.outbox.length}건 (연결되면 자동으로 보냅니다)</span><button data-act="flush">지금 보내기</button></div>`);
+  if (S.outbox.length) b.push(S.sending
+    ? `<div class="banner info"><span>보내는 중… <b>${S.outbox.length}건</b> 남음 (앱을 켜 둔 채 기다려 주세요)</span><button data-act="flush" disabled>보내는 중</button></div>`
+    : `<div class="banner info"><span>아직 보내지 못한 입력 ${S.outbox.length}건 (연결되면 자동으로 보냅니다)</span><button data-act="flush">지금 보내기</button></div>`);
   if (S.rejected.length) b.push(`<div class="banner warn"><span>잠금·권한 때문에 저장하지 못한 입력 ${S.rejected.length}건</span><button data-act="retry">다시 보내기</button></div>`);
   $("banners").innerHTML = b.join("");
 }

@@ -310,14 +310,19 @@ async function apiGet(params) {
   const r = await fetch(u, { cache: "no-store" });
   return r.json();
 }
-async function apiPost(body) {
+async function apiPost(body, ms) {
   // text/plain 으로 보내야 브라우저가 사전 확인 요청 없이 Apps Script에 바로 보낸다
   // 관리자 모드면 관리자 코드를, 담당자는 PIN을 같이 보낸다 (body 에 admin 이 있으면 그것을 쓴다)
-  return postWith(S.code, { admin: S.admin || undefined, pin: S.pin || undefined, ...body });
+  return postWith(S.code, { admin: S.admin || undefined, pin: S.pin || undefined, ...body }, ms);
 }
-async function postWith(code, body) {
-  const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...body, code }) });
-  return r.json();
+/* 통신이 멈춘 채 걸려 있으면 ms(기본 30초) 뒤 끊는다 → 보내기가 영영 멈춰 있지 않고 다음에 다시 보낸다 (2026-12-09) */
+async function postWith(code, body, ms = 30000) {
+  const ac = typeof AbortController === "function" ? new AbortController() : null;
+  const t = ac ? setTimeout(() => ac.abort(), ms) : null;
+  try {
+    const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...body, code }), signal: ac ? ac.signal : undefined });
+    return await r.json();
+  } finally { clearTimeout(t) }
 }
 
 /* 서버 기록 + 아직 보내지 못한 이 폰의 변경 = 화면에 보이는 기록 */
@@ -421,31 +426,58 @@ function enqueue(op) {
   mergeAndRender(true);
   flush();
 }
+/* 폰에 쌓인 입력 보내기: BATCH 건씩 한꺼번에(Code.gs action "batch") 보낸다 (2026-12-09).
+ * 11/30 야적장처럼 수백 건이 쌓이면 한 건씩(건마다 약 3초) 보내느라 오래 걸리고 [지금 보내기]도 안 눌리는 것처럼 보였다.
+ * 저장소가 예전 Code.gs 라 batch 를 모르면 예전처럼 한 건씩 보낸다. 보내는 동안 위 알림줄에 남은 건수가 줄어든다 */
+const BATCH = 50;
+const opBody = op => op.op === "add" ? { op: "add", entry: op.entry }
+  : op.op === "edit" ? { op: "edit", id: op.id, expr: op.expr, qty: op.qty, memo: op.memo, zone: op.zone, by: op.by }
+  : { op: "del", id: op.id, by: op.by };
 async function flush() {
   if (S.sending || !API || !S.code) return;
-  S.sending = true;
+  S.sending = true; renderBanners();
   let sent = 0, failed = false;
+  // 다음 건도 안 될 오류: 버리지 않고 대기열에 둔 채 멈춘다 (PIN을 다시 넣으면 이어서 보낸다)
+  const stopErr = j => {
+    if (j.error === "code") { failed = true; openSetup("현장 코드가 바뀌었습니다. 새 코드를 입력해 주세요."); return true }
+    if (j.error === "wait") { toast(DLG_ERR.wait); return true }
+    if (j.error === "pin" || j.error === "nopin") { openSetup((S.pin || j.error === "nopin" ? DLG_ERR[j.error] : "이제 담당자는 PIN을 넣어야 저장됩니다.") + " 이름을 고르고 PIN을 넣어 주세요. (보내지 못한 입력은 이 폰에 남아 있습니다)", true); return true }
+    return false;
+  };
+  // 한 건 결과: 보내는 사이 구역이 잠겼거나 담당자가 바뀌었으면 버리지 않고 따로 보관한다 (해결 후 다시 보내기)
+  const one = (op, j) => {
+    if (j.ok !== false) return;
+    if (j.error === "locked") { S.rejected.push(op); toast("잠긴 구역이라 저장하지 못한 입력이 있습니다") }
+    else if (j.error === "notmgr") { S.rejected.push(op); toast("담당 구역이 아니라 저장하지 못한 입력이 있습니다") }
+    else if (j.error === "owner") toast("다른 사람이 입력한 기록은 수정·삭제할 수 없습니다");
+    else toast(`한 건을 저장하지 못했습니다 (${j.error}). 입력 내역을 확인해 주세요.`);
+  };
   try {
     while (S.outbox.length) {
-      const op = S.outbox[0];
+      const batch = !S.noBatch;
+      const ops = S.outbox.slice(0, batch ? BATCH : 1);
       let j;
       try {
-        j = op.op === "add" ? await apiPost({ action: "add", entry: op.entry })
-          : op.op === "edit" ? await apiPost({ action: "edit", id: op.id, expr: op.expr, qty: op.qty, memo: op.memo, zone: op.zone, by: op.by })
-          : await apiPost({ action: "del", id: op.id, by: op.by });
-      } catch { failed = true; break }  // 통신 실패: 대기열에 그대로 두고 다음에 다시 보낸다
-      if (j.ok === false && j.error === "code") { failed = true; openSetup("현장 코드가 바뀌었습니다. 새 코드를 입력해 주세요."); break }
-      // 여러 번 틀려 막혔거나 PIN이 틀리면 버리지 않고 대기열에 둔다 (PIN을 다시 넣으면 이어서 보낸다)
-      if (j.ok === false && j.error === "wait") { toast(DLG_ERR.wait); break }
-      if (j.ok === false && (j.error === "pin" || j.error === "nopin")) { openSetup((S.pin || j.error === "nopin" ? DLG_ERR[j.error] : "이제 담당자는 PIN을 넣어야 저장됩니다.") + " 이름을 고르고 PIN을 넣어 주세요. (보내지 못한 입력은 이 폰에 남아 있습니다)", true); break }
-      // 관리자 코드가 바뀌었으면 관리자 모드를 끄고 같은 건을 일반 권한으로 다시 보낸다
-      if (j.ok === false && (j.error === "admin" || j.error === "noadmin") && S.admin) { adminOff("관리자 코드가 맞지 않아 관리자 모드를 껐습니다"); continue }
-      // 보내는 사이 구역이 잠겼거나 담당자가 바뀌었으면 버리지 않고 따로 보관한다 (해결 후 다시 보내기)
-      if (j.ok === false && j.error === "locked") { S.rejected.push(op); toast("잠긴 구역이라 저장하지 못한 입력이 있습니다") }
-      else if (j.ok === false && j.error === "notmgr") { S.rejected.push(op); toast("담당 구역이 아니라 저장하지 못한 입력이 있습니다") }
-      else if (j.ok === false && j.error === "owner") toast("다른 사람이 입력한 기록은 수정·삭제할 수 없습니다");
-      else if (j.ok === false) toast(`한 건을 저장하지 못했습니다 (${j.error}). 입력 내역을 확인해 주세요.`);
-      S.outbox.shift(); saveOutbox(); sent++;
+        if (batch) j = await apiPost({ action: "batch", ops: ops.map(opBody) }, 90000);
+        else { const b = opBody(ops[0]); b.action = b.op; delete b.op; j = await apiPost(b) }
+      } catch { failed = true; break }  // 통신 실패·시간 초과: 대기열에 그대로 두고 다음에 다시 보낸다 (같은 건이 두 번 가도 시트는 한 번만 저장)
+      let n = 0;
+      if (j.ok === false) {
+        if (stopErr(j)) break;
+        // 관리자 코드가 바뀌었으면 관리자 모드를 끄고 같은 건을 일반 권한으로 다시 보낸다
+        if ((j.error === "admin" || j.error === "noadmin") && S.admin) { adminOff("관리자 코드가 맞지 않아 관리자 모드를 껐습니다"); continue }
+        if (batch && (j.error === "action" || j.error === "entry")) { S.noBatch = true; continue }  // 예전 저장소: 한 건씩
+        if (batch) { failed = true; toast(`보내지 못했습니다 (${j.error}). 잠시 뒤 다시 보냅니다.`); break }
+        one(ops[0], j); n = 1;
+      } else if (batch) {
+        const res = Array.isArray(j.results) ? j.results : [];
+        n = Math.min(ops.length, res.length);
+        for (let i = 0; i < n; i++) one(ops[i], res[i] || {});
+        if (!n) { failed = true; break }
+      } else n = 1;
+      const done = new Set(ops.slice(0, n));
+      S.outbox = S.outbox.filter(o => !done.has(o)); saveOutbox(); sent += n;
+      renderBanners();
     }
   } finally { S.sending = false }
   S.online = !failed;
@@ -831,7 +863,9 @@ function renderLocBar() {
 function renderBanners() {
   const b = [];
   if (!API) b.push(`<div class="banner warn"><span>저장소 주소가 설정되지 않았습니다. 지금 입력은 이 폰에만 보관됩니다.</span></div>`);
-  else if (S.outbox.length) b.push(`<div class="banner warn"><span>아직 보내지 못한 입력 ${S.outbox.length}건 (이 폰에 보관 중, 연결되면 자동 전송)</span><button id="retry">지금 보내기</button></div>`);
+  else if (S.outbox.length) b.push(S.sending
+    ? `<div class="banner warn"><span>보내는 중… <b>${S.outbox.length}건</b> 남음 (앱을 켜 둔 채 기다려 주세요)</span><button id="retry" disabled>보내는 중</button></div>`
+    : `<div class="banner warn"><span>아직 보내지 못한 입력 ${S.outbox.length}건 (이 폰에 보관 중, 연결되면 자동 전송)</span><button id="retry">지금 보내기</button></div>`);
   if (S.rejected.length) b.push(`<div class="banner warn"><span>잠긴 구역이거나 담당 구역이 아니라 저장하지 못한 입력 ${S.rejected.length}건 (${[...new Set(S.rejected.map(op => locName(opLoc(op))))].join(", ")}). 잠금 해제·담당자 지정 후 다시 보내세요.</span><button id="resend">다시 보내기</button><button id="dropRej">${S.dropRej ? "버리기 확인" : "버리기"}</button></div>`);
   $("banners").innerHTML = b.join("");
 }
