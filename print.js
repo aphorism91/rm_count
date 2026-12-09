@@ -7,6 +7,11 @@
  *   rows 는 입력 한 건이 한 줄(입력한 시간순, 입력식 그대로). first = 그 구역 첫 입력 시각 ('입력한 순서' 정렬용)
  *   headers: 표 머리글 (맨 앞 No 가 저절로 붙는다. '확인' 칸은 2026-12-01 사용자 요청으로 뺌)
  *   who: 그 구역 입력자 이름들 → 구역 머리글 옆에 작게
+ *   widths: 머리글마다 칸 너비(%) — 구역마다 칸이 맞게 고정 (2026-12-09)
+ *   sum: {headers, widths, numCols} + 구역마다 section.sum = [[칸...]] → 표 아래 '품목별 합계' (같은 품목은 합쳐서)
+ *   locSum: {장소: {rows, total}} → 장소 맨 뒤 '전체 합계' (sum 머리글 그대로)
+ *   위 선택 줄: 장소·구역 고르기, 구역 순서, 품목별 합계·장소 전체 합계·중량 보이기(머리글에 '중량'인 칸), 구역마다 새 쪽.
+ *   (맨 앞 구역 목록은 2026-12-09 넣었다가 같은 날 사용자 요청으로 뺌)
  */
 (function () {
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -30,6 +35,13 @@
   #zonePrint th { background: #f0f0f0; font-weight: 700; font-size: 11px } #zonePrint td.num { text-align: right; font-family: Consolas, monospace; white-space: nowrap }
   #zonePrint .n { width: 30px; text-align: center } #zonePrint .ck { width: 46px } #zonePrint tr { break-inside: avoid }
   #zonePrint .empty { color: #666; padding: 20px }
+  #zonePrint .zp-bar label { white-space: nowrap }
+  #zonePrint.nosum .zs, #zonePrint.nolocsum .locsum, #zonePrint.nowt .wt { display: none }
+  #zonePrint .locsum .zh { border-bottom-style: double; border-bottom-width: 3px } #zonePrint .locsum .zh h2 span { background: #111; color: #fff }
+  #zonePrint table.fix { table-layout: fixed } #zonePrint table.fix td { overflow-wrap: anywhere }
+  #zonePrint .zs { margin: 6px 0 0 34px; break-inside: avoid }
+  #zonePrint .zs-h { font-size: 11px; font-weight: 700; margin-bottom: 2px } #zonePrint .zs-h small { font-weight: 400; color: #555; margin-left: 4px }
+  #zonePrint .zs table { font-size: 11px } #zonePrint .zs th { background: #f7f7f7 }
   #zonePrint.pp .zone.on ~ .zone.on { break-before: page }
   #zonePrint .zone.off { display: none }
   @media print {
@@ -52,31 +64,79 @@
     const now = new Date();
     const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     secs.forEach((s, i) => s.idx = i);
+    // 칸 너비를 고정해서 구역마다 표의 칸이 위아래로 맞게 한다 (widths: 머리글마다 %, No 칸은 따로).
+    // 중량 칸(머리글에 '중량')은 class wt → [중량] 끄면 칸째 숨긴다
+    const wtIdx = hs => (hs || []).map((h, j) => /중량/.test(h) ? j : -1).filter(j => j >= 0);
+    const W = wtIdx(opt.headers), WS = wtIdx(opt.sum && opt.sum.headers);
+    const cols = (w, no, wi) => w && w.length ? `<colgroup>${no ? `<col style="width:34px">` : ""}${w.map((x, j) => `<col class="${wi.includes(j) ? "wt" : ""}" style="width:${x}%">`).join("")}</colgroup>` : "";
+    const cls = (j, nums, wi) => [(nums || []).includes(j) ? "num" : "", wi.includes(j) ? "wt" : ""].join(" ").trim();
+    const table = (hs, widths, nums, wi, rows, no) => `<table class="fix">${cols(widths, no, wi)}<thead><tr>${no ? `<th class="n">No</th>` : ""}${hs.map((h, j) => `<th class="${wi.includes(j) ? "wt" : ""}">${esc(h)}</th>`).join("")}</tr></thead>
+        <tbody>${rows.map((r, i) => `<tr>${no ? `<td class="n">${i + 1}</td>` : ""}${r.map((c, j) => `<td class="${cls(j, nums, wi)}">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    const tot = t => t ? " · " + esc(t).replace(/ · ([\d,.]+ kg)$/, `<span class="wt"> · $1</span>`) : "";
     const body = secs.map(s => `
-      <section class="zone on" data-loc="${esc(s.loc)}" data-i="${s.idx}">
-        <div class="zh"><h2>${esc(s.locName)}<span>구역 ${esc(s.zone || "없음")}</span>${s.who ? `<small class="zw">입력 ${esc(s.who)}</small>` : ""}</h2><div class="zm">${esc(opt.title)} · ${esc(opt.month)} · ${s.rows.length}건${s.total ? " · " + esc(s.total) : ""}</div></div>
-        <table><thead><tr><th class="n">No</th>${opt.headers.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>
-        <tbody>${s.rows.map((r, i) => `<tr><td class="n">${i + 1}</td>${r.map((c, j) => `<td class="${(opt.numCols || []).includes(j) ? "num" : ""}">${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>
+      <section class="zone on" data-loc="${esc(s.loc)}" data-z="${esc(s.zone)}" data-i="${s.idx}">
+        <div class="zh"><h2>${esc(s.locName)}<span>구역 ${esc(s.zone || "없음")}</span>${s.who ? `<small class="zw">입력 ${esc(s.who)}</small>` : ""}</h2><div class="zm">${esc(opt.title)} · ${esc(opt.month)} · ${s.rows.length}건${tot(s.total)}</div></div>
+        ${table(opt.headers, opt.widths, opt.numCols, W, s.rows, true)}
+        ${s.sum && s.sum.length && opt.sum ? `<div class="zs"><div class="zs-h">품목별 합계 <small>같은 품목·규격은 합쳐서</small></div>
+        ${table(opt.sum.headers, opt.sum.widths, opt.sum.numCols, WS, s.sum)}</div>` : ""}
       </section>`).join("") || `<p class="empty">구역이 들어간 입력이 없습니다.</p>`;
+    // 장소 전체 합계 (opt.locSum[장소] = {rows, total}): 그 장소 구역들 뒤에 붙는다 (사용자 요청 2026-12-09)
+    const locSum = ([k, n]) => {
+      const ls = opt.locSum && opt.locSum[k];
+      if (!ls || !opt.sum) return "";
+      const nz = secs.filter(s => s.loc === k && s.zone).length + "개" + (secs.some(s => s.loc === k && !s.zone) ? " + 구역 없음" : "");
+      return `<section class="zone locsum on" data-loc="${esc(k)}" data-ls="1">
+        <div class="zh"><h2>${esc(n)}<span>전체 합계</span></h2><div class="zm">${esc(opt.title)} · ${esc(opt.month)} · 구역 ${nz}${tot(ls.total)}</div></div>
+        ${table(opt.sum.headers, opt.sum.widths, opt.sum.numCols, WS, ls.rows)}</section>`;
+    };
     const el = document.createElement("div");
     el.id = "zonePrint";
+    // 위 선택 줄: 장소·구역 고르기, 구역 순서, 품목별 합계·장소 전체 합계·중량 보이기, 구역마다 새 쪽 (2026-12-09)
+    const hasSum = secs.some(s => s.sum && s.sum.length) && opt.sum, hasLoc = !!(opt.locSum && opt.sum), hasWt = W.length > 0;
     el.innerHTML = `<div class="zp-bar"><b>${esc(opt.title)} 구역별 실사표</b><span>${esc(opt.month)} · 출력 ${stamp}</span>
       <label>장소 <select class="zp-loc"><option value="">전체</option>${locs.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join("")}</select></label>
+      <label>구역 <select class="zp-zone"></select></label>
       <label>구역 순서 <select class="zp-ord"><option value="num">구역 번호순</option><option value="time">입력한 순서</option></select></label>
+      ${hasSum ? `<label><input type="checkbox" class="zp-sum" checked> 품목별 합계</label>` : ""}
+      ${hasLoc ? `<label><input type="checkbox" class="zp-ls" checked> 장소 전체 합계</label>` : ""}
+      ${hasWt ? `<label><input type="checkbox" class="zp-wt" checked> 중량</label>` : ""}
       <label><input type="checkbox" class="zp-pp"> 구역마다 새 쪽</label>
       <button class="zp-go">인쇄</button><button class="zp-x">닫기</button>
       <small>PC에서 열면 깔끔하게 인쇄됩니다. 인쇄 창에서 'PDF로 저장'도 됩니다. 같은 품목도 구역이 다르면 따로 나옵니다.</small></div>
-      <main>${body}</main>`;
+      <main>${body}${locs.map(locSum).join("")}</main>`;
     document.body.appendChild(el);
-    el.querySelector(".zp-loc").onchange = e => el.querySelectorAll(".zone").forEach(z => { const on = !e.target.value || z.dataset.loc === e.target.value; z.classList.toggle("on", on); z.classList.toggle("off", !on) });
-    el.querySelector(".zp-pp").onchange = e => el.classList.toggle("pp", e.target.checked);
-    // 구역 순서: 번호순(기본) / 그 구역에 처음 입력한 시각 순 (장소 순서는 그대로)
-    el.querySelector(".zp-ord").onchange = e => {
-      const byTime = e.target.value === "time";
+    const $q = c => el.querySelector(c);
+    // 구역 고르기: 장소를 고르면 그 장소 구역만, 전체면 '장소 구역'으로. 구역 하나를 고르면 장소 전체 합계는 숨긴다
+    const fillZones = () => {
+      const lv = $q(".zp-loc").value;
+      $q(".zp-zone").innerHTML = `<option value="">전체</option>` + secs.filter(s => !lv || s.loc === lv)
+        .map(s => `<option value="${esc(s.loc + "|" + s.zone)}">${lv ? "" : esc(s.locName) + " "}${esc(s.zone || "구역 없음")}</option>`).join("");
+    };
+    const filter = () => {
+      const lv = $q(".zp-loc").value, zv = $q(".zp-zone").value;
+      el.querySelectorAll(".zone").forEach(z => {
+        const on = (!lv || z.dataset.loc === lv) && (!zv || (!z.dataset.ls && z.dataset.loc + "|" + z.dataset.z === zv));
+        z.classList.toggle("on", on); z.classList.toggle("off", !on);
+      });
+    };
+    fillZones();
+    $q(".zp-loc").onchange = () => { fillZones(); filter() };
+    $q(".zp-zone").onchange = filter;
+    $q(".zp-pp").onchange = e => el.classList.toggle("pp", e.target.checked);
+    if (hasSum) $q(".zp-sum").onchange = e => el.classList.toggle("nosum", !e.target.checked);
+    if (hasLoc) $q(".zp-ls").onchange = e => el.classList.toggle("nolocsum", !e.target.checked);
+    if (hasWt) $q(".zp-wt").onchange = e => el.classList.toggle("nowt", !e.target.checked);
+    // 구역 순서: 번호순(기본) / 그 구역에 처음 입력한 시각 순. 장소 순서는 그대로, 장소 전체 합계는 그 장소 맨 뒤
+    const arrange = byTime => {
       const order = secs.slice().sort((a, b) => byTime ? (a.locOrder ?? 0) - (b.locOrder ?? 0) || String(a.first || "").localeCompare(String(b.first || "")) : a.idx - b.idx);
       const main = el.querySelector("main");
-      order.forEach(s => { const n = main.querySelector(`.zone[data-i="${s.idx}"]`); if (n) main.appendChild(n) });
+      for (const [k] of locs) {
+        order.filter(s => s.loc === k).forEach(s => { const n = main.querySelector(`.zone[data-i="${s.idx}"]`); if (n) main.appendChild(n) });
+        const ls = [...main.querySelectorAll(".locsum")].find(n => n.dataset.loc === k); if (ls) main.appendChild(ls);
+      }
     };
+    arrange(false);
+    el.querySelector(".zp-ord").onchange = e => arrange(e.target.value === "time");
     // 이 화면이 떠 있는 동안에는 브라우저 메뉴로 인쇄해도 표만 나가게 한다
     const on = () => document.documentElement.classList.add("zp-printing");
     const off = () => document.documentElement.classList.remove("zp-printing");

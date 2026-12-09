@@ -689,10 +689,31 @@ function printZones() {
   const sections = [...groups.entries()].map(([gk, list]) => {
     const [loc, zone] = gk.split("|");
     list.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
-    const rows = list.map(e => { const it = itemByKey(itemKey(e)); return [fmtTime(e.ts), e.grp, it ? itemLabel(it) : e.spec, isKg(e) ? "중량" : `${e.len} mm`, e.memo || "", e.expr, isKg(e) ? fmt1(e.qty) + " kg" : fmtInt(e.qty) + "本"] });
-    return { loc, locName: LOC[loc] || loc, locOrder: locOrder.indexOf(loc), zone, first: list[0]?.ts || "", who: [...new Set(list.map(e => e.by || ""))].filter(Boolean).join(", "), rows };
+    // 수량 옆에 중량(kg) — 길이×단중×수량, 중량으로 넣은 것은 수량 '—'·중량 그대로, 단중을 모르면 빈칸 (사용자 요청 2026-12-09)
+    const rows = list.map(e => { const it = itemByKey(itemKey(e)); return [fmtTime(e.ts), e.grp, it ? itemLabel(it) : e.spec, isKg(e) ? "중량" : `${e.len} mm`, e.memo || "", e.expr, isKg(e) ? "—" : fmtInt(e.qty) + "本", kgTxt(it, e, wtOf(it, e))] });
+    const s = wipSumOf(list);
+    return { loc, locName: LOC[loc] || loc, locOrder: locOrder.indexOf(loc), zone, first: list[0]?.ts || "", who: [...new Set(list.map(e => e.by || ""))].filter(Boolean).join(", "),
+      rows, sum: s.rows, total: s.total };
   });
-  window.openZonePrint({ title: "진천2 재공품", month: monthLabel(S.month), headers: ["입력 시각", "품명", "규격", "길이", "특이사항", "입력식", "수량"], numCols: [6], sections });
+  // 장소 전체 합계: 장소 맨 뒤에 그 장소 모든 구역을 합쳐서 (사용자 요청 2026-12-09)
+  const all = active().filter(e => sheetOf(e) === "wip"), locSum = {};
+  for (const l of new Set(all.map(e => e.loc))) locSum[l] = wipSumOf(all.filter(e => e.loc === l));
+  window.openZonePrint({ title: "진천2 재공품", month: monthLabel(S.month), headers: ["입력 시각", "품명", "규격", "길이", "특이사항", "입력식", "수량", "중량(kg)"], numCols: [6, 7],
+    widths: [11, 15, 12, 10, 13, 12, 10, 12], sum: { headers: ["품명", "규격", "길이", "특이사항", "건수", "합계", "중량(kg)"], widths: [20, 16, 12, 16, 9, 13, 14], numCols: [4, 5, 6] }, locSum, sections });
+}
+/* 품목별 합계: 같은 품목·길이(또는 중량)·특이사항은 합쳐서 건수·수량·중량 (구역 표 아래, 장소 전체 합계에 씀, 2026-12-09) */
+const kgTxt = (it, e, w) => isKg(e) || (it && it.uw) ? fmt1(w) : "";
+function wipSumOf(list) {
+  const order = new Map(S.items.map((it, i) => [it.key, i]));
+  const sm = new Map();
+  for (const e of list) {
+    const k = `${itemKey(e)}|${isKg(e) ? "kg" : e.len}|${e.memo || ""}`;
+    const x = sm.get(k) || { e, n: 0, qty: 0, kg: 0 }; x.n++; x.qty += e.qty; x.kg += wtOf(itemByKey(itemKey(e)), e); sm.set(k, x);
+  }
+  const rows = [...sm.values()].sort((a, b) => (order.get(itemKey(a.e)) ?? 1e9) - (order.get(itemKey(b.e)) ?? 1e9) || isKg(a.e) - isKg(b.e) || (a.e.len || 0) - (b.e.len || 0))
+    .map(x => { const it = itemByKey(itemKey(x.e)); return [x.e.grp, it ? itemLabel(it) : x.e.spec, isKg(x.e) ? "중량" : `${x.e.len} mm`, x.e.memo || "", `${x.n}건`, isKg(x.e) ? "—" : fmtInt(x.qty) + "本", kgTxt(it, x.e, x.kg)] });
+  const cnt = list.filter(e => !isKg(e)).reduce((s, e) => s + e.qty, 0), kg = list.reduce((s, e) => s + wtOf(itemByKey(itemKey(e)), e), 0);
+  return { rows, total: `합계 ${fmtInt(cnt)}本 · ${fmt1(kg)} kg` };
 }
 
 /* ---------- 대화창: 잠금·해제·관리자·담당자 ---------- */

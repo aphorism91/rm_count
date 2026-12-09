@@ -500,13 +500,33 @@ function printZones() {
     const rows = list.map(e => {
       const it = entryItem(e);
       const name = it ? [grpLabel(it.grp), `${it.spec}${it.len ?? ""}`] : ["[추가품목]", `${e.custom?.name || ""}${e.custom?.len ? " × " + e.custom.len : ""}`];
-      return [fmtTime(e.ts), ...name, e.expr, fmtInt(e.qty)];
+      // 수량 옆에 중량(kg) — 단중×길이×수량, 단중을 모르는 추가품목은 빈칸 (사용자 요청 2026-12-09)
+      return [fmtTime(e.ts), ...name, e.expr, fmtInt(e.qty), it ? fmt(weightOf(it, e.qty)) : ""];
     });
     // 입력자는 줄마다 쓰지 않고 구역 머리글 옆에 작게 (사용자 요청 2026-12-01)
+    const s = sumOf(list);
     return { loc, locName: locName(loc), locOrder: order(loc), zone, first: list[0]?.ts || "", who: [...new Set(list.map(e => whoName(e.by)))].join(", "),
-      rows, total: `합계 ${fmtInt(list.reduce((s, e) => s + e.qty, 0))}本` };
+      rows, sum: s.rows, total: s.total };
   });
-  window.openZonePrint({ title: "진천2 원자재 실사", month: monthLabel(S.month), headers: ["입력 시각", "품목군", "규격·길이", "입력식", "수량(本)"], numCols: [4], sections });
+  // 장소 전체 합계: 장소 맨 뒤에 그 장소 모든 구역을 품목별로 합쳐서 (사용자 요청 2026-12-09)
+  const locSum = {};
+  for (const l of new Set(active().map(e => e.loc))) locSum[l] = sumOf(active().filter(e => e.loc === l));
+  window.openZonePrint({ title: "진천2 원자재 실사", month: monthLabel(S.month), headers: ["입력 시각", "품목군", "규격·길이", "입력식", "수량(本)", "중량(kg)"], numCols: [4, 5],
+    widths: [12, 24, 20, 17, 10, 12], sum: { headers: ["품목군", "규격·길이", "건수", "합계(本)", "중량(kg)"], widths: [34, 28, 10, 13, 15], numCols: [2, 3, 4] }, locSum, sections });
+}
+/* 품목별 합계: 같은 품목을 여러 번 넣었으면 합쳐서 건수·수량·중량 (구역 표 아래, 장소 전체 합계에 씀, 2026-12-09) */
+function sumOf(list) {
+  const sm = new Map();
+  for (const e of list) {
+    const it = entryItem(e);
+    const k = it ? "r" + it.r : "c" + (e.custom?.name || "") + "|" + (e.custom?.len || "");
+    const x = sm.get(k) || { it, e, n: 0, qty: 0 }; x.n++; x.qty += e.qty; sm.set(k, x);
+  }
+  const rows = [...sm.values()].sort((a, b) => (a.it?.r ?? 1e9) - (b.it?.r ?? 1e9)).map(x => x.it
+    ? [grpLabel(x.it.grp), `${x.it.spec}${x.it.len ?? ""}`, `${x.n}건`, fmtInt(x.qty), fmt(weightOf(x.it, x.qty))]
+    : ["[추가품목]", `${x.e.custom?.name || ""}${x.e.custom?.len ? " × " + x.e.custom.len : ""}`, `${x.n}건`, fmtInt(x.qty), ""]);
+  const kg = list.reduce((s, e) => s + weightOf(entryItem(e), e.qty), 0);
+  return { rows, total: `합계 ${fmtInt(list.reduce((s, e) => s + e.qty, 0))}本 · ${fmt(kg)} kg` };
 }
 /* 입력마다 구역(TAG NO.)을 받는다 → 엑셀의 장소별 TAG NO. 칸 */
 function editEntry(e, expr, qty, memo, zone) {
