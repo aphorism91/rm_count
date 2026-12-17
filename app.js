@@ -7,6 +7,9 @@ const LOCS = [
   { key: "I", name: "야적장" }, { key: "M", name: "야적장2" }, { key: "K", name: "에스제이" },
   { key: "O", name: "동일" }, { key: "S", name: "스카이" },
 ];
+/* 야적장·야적장2는 공장 관리자가 직접 세므로 검증하지 않는다 (사용자 요청 2026-12-17) */
+const VER_SKIP = new Set(["I", "M"]);
+const verLocs = () => LOCS.filter(l => !VER_SKIP.has(l.key));
 /* 실사 대상이 아니어서 입력 목록에서 숨기는 품목 (집계표에는 그대로 있음) */
 const firstNum = spec => Number((String(spec).match(/\d+(\.\d+)?/) || [])[0]);
 const HIDDEN = [
@@ -513,7 +516,8 @@ function addEntry(data, ver) {
  * 구역은 입력 창이 아니라 품목 목록 위 '지금 구역' 줄에서 앱 키패드(print.js openZonePad)로 정하고,
  * 그 장소에서 저장하는 입력에 저절로 붙는다. 입력 창에는 구역이 글자로만 보이고, 기록을 [수정]할 때만 바꿀 수 있다.
  * (2026-11-30 입력 창 안 구역 칸은 일부 폰에서 안 넘어가고, 수량 칸에 잘못 넣는 일이 있어 없앰) */
-const zoneOn = () => /-(06|12)$/.test(S.month || "");
+// 2027년 1월부터는 매달 구역을 받는다 (현장 월별 점검, 사용자 요청 2026-12-17). 그 전 달은 6·12월만
+const zoneOn = () => { const m = S.month || ""; return /-(06|12)$/.test(m) || m >= "2027-01" };
 const zoneKey = loc => `rm-zone-${S.month}-${loc}`;
 const curZone = loc => store.get(zoneKey(loc), "");
 function recentZones(loc) {
@@ -879,7 +883,9 @@ function renderLocBar() {
   const { byLocCount } = tallies();
   $("locBar").hidden = S.tab === "all";  // 전체 탭은 구역과 상관없이 모두 보여준다
   const cnt = k => { if (S.tab !== "ver") return byLocCount[k] || 0; const c = verCount(active().filter(e => e.loc === k)); return `${c.done}/${c.n}` };
-  $("locBar").innerHTML = LOCS.map(l =>
+  const ver = S.tab === "ver";
+  if (ver && VER_SKIP.has(S.loc)) { S.loc = verLocs()[0].key; S.vz = null }  // 검증 탭에는 야적장이 없다 (폰에 기억한 장소는 그대로)
+  $("locBar").innerHTML = (ver ? verLocs() : LOCS).map(l =>
     `<button class="loc${isLocked(l.key) ? " locked" : ""}" data-loc="${l.key}" aria-pressed="${S.loc === l.key}">${isLocked(l.key) ? LOCK_SVG : ""}${l.name}<small>${cnt(l.key)}</small></button>`).join("");
 }
 function renderBanners() {
@@ -1114,7 +1120,7 @@ function renderSum() {
   const tot = per.reduce((a, p) => ({ n: a.n + p.n, qty: a.qty + p.qty, wt: a.wt + p.wt }), { n: 0, qty: 0, wt: 0 });
   const touched = new Set(act.filter(e => e.r != null).map(e => e.r)).size;
   const customs = act.filter(e => e.r == null).length;
-  const vc = k => { const c = verCount(act.filter(e => !k || e.loc === k)); return `${c.done}/${c.n}` };
+  const vc = k => { if (k && VER_SKIP.has(k)) return "-"; const c = verCount(act.filter(e => !VER_SKIP.has(e.loc) && (!k || e.loc === k))); return `${c.done}/${c.n}` };
   const nLocked = LOCS.filter(l => isLocked(l.key)).length;
   $("sumView").innerHTML = `
     <div class="tbl"><table>
@@ -1395,7 +1401,10 @@ document.addEventListener("click", ev => {
   if (t.id === "zoneBtn") { const loc = S.loc; pickZone(loc, curZone(loc), z => setZone(loc, z)); return }
   if (t.id === "bigBtn" || t.id === "bigBtn2") { S.big = !S.big; store.set("rm-big", S.big); applyBig(); if (S.tab === "all") renderTab(); toast(S.big ? "글자를 크게 했습니다" : "글자를 보통으로 했습니다"); return }
   if (t.dataset.loc) { S.vz = null; S.loc = t.dataset.loc; store.set("rm-loc", S.loc); renderLocBar(); renderTab(); return }
-  if (t.classList.contains("tab")) { S.vz = null; S.tab = t.id.slice(4); renderLocBar(); renderTab(); return }
+  if (t.classList.contains("tab")) {
+    if (S.tab === "ver") { const k = store.get("rm-loc", S.loc); if (LOCS.some(l => l.key === k)) S.loc = k }  // 검증 탭에서 나오면 고른 장소로 돌아간다
+    S.vz = null; S.tab = t.id.slice(4); renderLocBar(); renderTab(); return
+  }
   if (t.id.startsWith("seg-")) { S.allView = t.id.slice(4); renderTab(); if (S.allView === "cmp") loadInb(); return }
   if (t.id === "af-done" || t.id === "af-all") {
     S.allFilt = t.id.slice(3); ["done", "all"].forEach(f => $("af-" + f).setAttribute("aria-pressed", S.allFilt === f)); renderAllItems(); return
