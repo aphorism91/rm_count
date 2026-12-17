@@ -20,7 +20,7 @@
 
 <header>
   <div class="wrap">
-    <div class="top"><h1>진천2 원자재 실사</h1><div class="right"><select id="monthSel" class="month" aria-label="조사월"><option>불러오는 중</option></select><div class="subrow"><a class="formlink" href="wip.html">재공품 →</a><span class="adm" id="admBadge" hidden>관리자</span><span class="sync" id="sync"></span></div></div></div>
+    <div class="top"><h1>진천2 원자재 실사</h1><div class="right"><select id="monthSel" class="month" aria-label="조사월"><option>불러오는 중</option></select><div class="subrow"><a class="formlink" id="wipLink" href="wip.html">재공품 →</a><span class="adm" id="admBadge" hidden>관리자</span><span class="sync" id="sync"></span></div></div></div>
     <div class="locs" id="locBar" role="group" aria-label="조사 장소"></div>
   </div>
   <div class="tabs" role="tablist">
@@ -117,7 +117,7 @@
 
 <div class="setup" id="setup" hidden>
   <form id="setupForm" autocomplete="off">
-    <h2>진천2 원자재 실사</h2>
+    <h2 id="setupTitle">진천2 원자재 실사</h2>
     <p>처음 한 번만 입력하면 이 폰에 기억됩니다. 입력 기록에 이름이 함께 남습니다.</p>
     <div id="setStep1"><label>현장 코드<input id="setCode" inputmode="numeric" maxlength="12" placeholder="관리자에게 받은 숫자"></label></div>
     <div id="setStep2" hidden>

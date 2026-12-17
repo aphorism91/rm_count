@@ -4,14 +4,23 @@
  * 모든 저장은 이 폰의 대기열을 거쳐 보낸다 (통신이 끊겨도 사라지지 않고, 연결되면 보낸다).
  */
 const API = (window.APP_CONFIG || {}).apiUrl || "";
-const FIRST_MONTH = "2026-11";
-const LOC = { WK: "에스제이", WO: "동일", WS: "스카이", WX: "공장 밖" };  // 태흥은 뺐다 (2026-11-18 사용자 요청)
+const FIRST_MONTH = ((window.APP_CONFIG || {}).site || {}).firstMonth || "2026-11";
+/* 공장 설정 (2026-12-17): 그 폴더 config.js 의 site.wip 에 적는다. 없으면 진천2 (원자재 app.js 의 SITE 와 같은 방식) */
+const SITE = Object.assign({ id: "jc2", ns: "", wipTitle: "진천2 재공품 집계", wipPrint: "진천2 재공품", wipDefault: true }, (window.APP_CONFIG || {}).site || {});
+const WSITE = Object.assign({
+  loc: { WK: "에스제이", WO: "동일", WS: "스카이", WX: "공장 밖" },  // 태흥은 뺐다 (2026-11-18 사용자 요청)
+  inner: ["WK", "WO", "WS"],  // 재공품·비규격 탭 장소
+  sumCols: [["WK", "SJ"], ["WO", "동일"], ["WS", "SKY"]],  // 집계표 보기 재공품 칸 (엑셀 양식 머리글)
+  nsSecs: [["WK", "SJ산업"], ["WO", "동일"]],  // 비규격 내수 묶음
+  nsExport: "WS", nsExportTitle: "비규격(진2 수출) · 스카이", nsExportName: "스카이(수출)",
+}, SITE.wip || {});
+const LOC = WSITE.loc;
 const SHEETS = [
-  { key: "wip", name: "재공품", locs: ["WK", "WO", "WS"] },
-  { key: "ns", name: "비규격", locs: ["WK", "WO", "WS"] },
+  { key: "wip", name: "재공품", locs: WSITE.inner },
+  { key: "ns", name: "비규격", locs: WSITE.inner },
   { key: "scrap", name: "공장 밖 스크랩", locs: ["WX"] },
 ];
-const NS_EXPORT = "WS";  // 비규격 스카이 = 수출 탭 (현장명·유형·중량)
+const NS_EXPORT = WSITE.nsExport;  // 진천2: 비규격 스카이 = 수출 탭 (현장명·유형·중량). 없으면 null
 const NS_TYPES = ["WALL", "SLAB", "기타"];
 const SCRAP_KINDS = ["스크랩", "양분"];
 const S = {
@@ -25,9 +34,21 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const fmt1 = n => (Math.round(n * 10) / 10).toLocaleString("ko-KR");
 const fmtInt = n => Math.round(n).toLocaleString("ko-KR");
 const store = {
-  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v) } catch { return d } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} },
+  get(k, d) { try { const v = localStorage.getItem(SITE.ns + k); return v == null ? d : JSON.parse(v) } catch { return d } },
+  set(k, v) { try { localStorage.setItem(SITE.ns + k, JSON.stringify(v)) } catch {} },
 };
+document.title = SITE.wipTitle;
+document.querySelectorAll("header .top h1").forEach(h => h.textContent = SITE.wipTitle);
+if (SITE.accent) document.documentElement.style.setProperty("--accent", SITE.accent);
+/* 재공품 화면 사용 여부 (관리자가 원자재 화면 [전체 → 집계 → 관리자]에서 켜고 끈다). 꺼져 있으면 관리자 말고는 안내만 보인다 */
+const wipOn = () => S.opts && S.opts.wip ? S.opts.wip === "on" : !!SITE.wipDefault;
+function renderOff() {
+  let el = $("wipOff");
+  const off = !wipOn() && !S.admin;
+  if (!off) { if (el) el.remove(); return }
+  if (!el) { el = document.createElement("div"); el.id = "wipOff"; el.className = "setup"; document.body.appendChild(el) }
+  el.innerHTML = `<div style="max-width:420px;margin:0 auto"><h2>재공품 화면을 쓰지 않습니다</h2><p>관리자가 이 공장 재공품 화면을 꺼 두었습니다. 원자재 입력은 원자재 화면에서 해 주세요.</p><a class="btn" href="./" style="display:inline-block;text-decoration:none">← 원자재 화면으로</a></div>`;
+}
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
 function evalExpr(expr) {
   const s = String(expr).replace(/\s/g, "").replace(/[x*]/gi, "×");
@@ -46,7 +67,7 @@ const ym = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}
 const addMonth = (m, n) => { const [y, mo] = m.split("-").map(Number); return ym(new Date(y, mo - 1 + n, 1)) };
 const monthLabel = m => { const [y, mo] = m.split("-"); return `${y}년 ${Number(mo)}월말` };
 const sheetOf = e => e.loc === "WX" ? "scrap" : e.grp === "비규격" ? "ns" : "wip";
-const locName = (k, sheet) => sheet === "ns" && k === NS_EXPORT ? "스카이(수출)" : LOC[k] || k;
+const locName = (k, sheet) => sheet === "ns" && NS_EXPORT && k === NS_EXPORT ? WSITE.nsExportName : LOC[k] || k;
 const itemKey = x => `${x.grp}|${x.spec}`;
 const isKg = e => e.code === "kg";
 const mgrsOf = loc => S.mgrs[loc] || [];
@@ -133,6 +154,7 @@ async function refresh() {
     if (month !== S.month) return;
     S.server = j.entries || []; S.locks = j.locks || {}; S.mgrs = j.mgrs || {};
     if (j.hide) { setHide(j.hide); store.set("wip-hide", S.hide) }
+    if (j.opts) { S.opts = j.opts; store.set("rm-opts", S.opts); renderOff() }
     store.set("wip-cache-" + month, S.server); store.set("wip-locks-" + month, S.locks); store.set("wip-mgrs-" + month, S.mgrs);
     S.online = true; S.syncedAt = new Date();
   } catch { S.online = false }
@@ -202,7 +224,7 @@ function deleteEntry(e) {
 function adminOff(msg) { S.admin = ""; store.set("rm-admin", ""); if (msg) toast(msg); mergeAndRender(true) }
 
 /* ---------- 머리 부분 ---------- */
-function renderAll() { renderSync(); renderSheetBar(); renderLocBar(); renderBanners(); renderView(); if (sheet) drawSheet() }
+function renderAll() { renderOff(); renderSync(); renderSheetBar(); renderLocBar(); renderBanners(); renderView(); if (sheet) drawSheet() }
 function renderSync() {
   $("admBadge").hidden = !S.admin;
   const el = $("sync");
@@ -562,7 +584,7 @@ function renderSum() {
   const a = active();
   let html = "";
   if (S.sheet === "wip") {
-    const cols = ["WK", "WO", "WS"];
+    const cols = WSITE.sumCols.map(c => c[0]);
     const rows = new Map();  // key|len → {it, len, kg, q:{loc:qty}}
     for (const e of a) {
       if (sheetOf(e) !== "wip") continue;
@@ -577,13 +599,13 @@ function renderSum() {
       const it = itemByKey(r.key), sum = cols.reduce((s, c) => s + (r.q[c] || 0), 0);
       const wt = r.kg ? sum : it && it.uw && r.len ? r.len / 1000 * it.uw * sum : 0;
       totWt += wt;
-      const head = r.key !== lastKey ? `<tr class="sub"><td class="l" colspan="6">${esc(r.grp)} ${esc(it ? itemLabel(it) : r.spec)}</td></tr>` : "";
+      const head = r.key !== lastKey ? `<tr class="sub"><td class="l" colspan="${cols.length + 3}">${esc(r.grp)} ${esc(it ? itemLabel(it) : r.spec)}</td></tr>` : "";
       lastKey = r.key;
       return `${head}<tr><td class="l">${r.kg ? "중량환산(kg)" : r.len + " mm"}${r.memo ? ` <small>${esc(r.memo)}</small>` : ""}</td>${cols.map(c => `<td>${r.q[c] ? (r.kg ? fmt1(r.q[c]) : fmtInt(r.q[c])) : ""}</td>`).join("")}<td>${r.kg ? fmt1(sum) : fmtInt(sum)}</td><td>${fmt1(wt)}</td></tr>`;
     }).join("");
     html = `<p class="cmpnote">재공품 탭에 들어갈 값입니다 (입력된 품목만). 중량은 길이 × 수량 × kg/m 로 계산한 참고값입니다.</p>
-      <div class="tbl"><table class="sumtbl"><thead><tr><th class="l">길이</th><th>SJ</th><th>동일</th><th>SKY</th><th>계</th><th>중량kg</th></tr></thead>
-      <tbody>${body || `<tr><td class="l" colspan="6">아직 입력이 없습니다.</td></tr>`}</tbody>${body ? `<tfoot><tr class="tot"><td class="l" colspan="5">중량 합계</td><td>${fmt1(totWt)}</td></tr></tfoot>` : ""}</table></div>`;
+      <div class="tbl"><table class="sumtbl"><thead><tr><th class="l">길이</th>${WSITE.sumCols.map(c => `<th>${esc(c[1])}</th>`).join("")}<th>계</th><th>중량kg</th></tr></thead>
+      <tbody>${body || `<tr><td class="l" colspan="${cols.length + 3}">아직 입력이 없습니다.</td></tr>`}</tbody>${body ? `<tfoot><tr class="tot"><td class="l" colspan="${cols.length + 2}">중량 합계</td><td>${fmt1(totWt)}</td></tr></tfoot>` : ""}</table></div>`;
   } else if (S.sheet === "ns") {
     const sec = (loc, title) => {
       const m = new Map();
@@ -591,10 +613,10 @@ function renderSum() {
       const rs = [...m.values()], sum = rs.reduce((s, r) => s + r.kg, 0);
       return { sum, html: `<tr class="sub"><td class="l" colspan="3">${esc(title)}</td></tr>${rs.map((r, i) => `<tr><td class="l">${i + 1}. ${esc(r.site)}${loc === NS_EXPORT ? ` <small>${esc(r.type || "")}</small>` : ""}</td><td>${r.n}건</td><td>${fmt1(r.kg)}</td></tr>`).join("") || `<tr><td class="l" colspan="3">없음</td></tr>`}<tr><td class="l">소계</td><td></td><td><b>${fmt1(sum)}</b></td></tr>` };
     };
-    const k = sec("WK", "SJ산업"), o = sec("WO", "동일"), x = sec(NS_EXPORT, "비규격(진2 수출) · 스카이");
+    const ins = WSITE.nsSecs.map(([l, t]) => sec(l, t)), x = NS_EXPORT ? sec(NS_EXPORT, WSITE.nsExportTitle) : null;
     html = `<p class="cmpnote">비규격 탭: 같은 현장·동은 합쳐서 한 줄로 들어갑니다.</p>
       <div class="tbl"><table class="sumtbl"><thead><tr><th class="l">현장명</th><th>입력</th><th>중량kg</th></tr></thead>
-      <tbody>${k.html}${o.html}<tr class="tot"><td class="l" colspan="2">내수 합계</td><td>${fmt1(k.sum + o.sum)}</td></tr>${x.html}</tbody></table></div>`;
+      <tbody>${ins.map(s => s.html).join("")}<tr class="tot"><td class="l" colspan="2">내수 합계</td><td>${fmt1(ins.reduce((s, v) => s + v.sum, 0))}</td></tr>${x ? x.html : ""}</tbody></table></div>`;
   } else {
     html = `<p class="cmpnote">공장 밖 스크랩 탭: 넣은 순서대로 한 줄씩 들어갑니다.</p>` + SCRAP_KINDS.map(k => {
       const es = a.filter(e => e.loc === "WX" && e.grp === k).sort((x, y) => String(x.ts).localeCompare(String(y.ts)));
@@ -604,7 +626,7 @@ function renderSum() {
   }
   const adminCard = `<div class="card" style="margin:14px 0 28px"><h2>관리자</h2>
     <p>${S.admin ? "관리자 모드입니다. 모든 장소에 입력·삭제하고 잠금을 풀 수 있습니다." : "관리자 코드를 넣으면 모든 장소에 입력하고 잠금을 풀 수 있습니다 (원자재 화면과 같이 켜지고 꺼집니다)."}</p>
-    <p>담당자: 에스제이·동일·스카이는 원자재 담당자를 그대로 씁니다${S.admin ? ". 공장 밖은 아래에서 정합니다 (비워 두면 관리자만 입력)" : ""}.</p>
+    <p>담당자: ${esc(WSITE.inner.map(l => LOC[l]).join("·"))} 장소는 원자재 담당자를 그대로 씁니다${S.admin ? ". 공장 밖은 아래에서 정합니다 (비워 두면 관리자만 입력)" : ""}.</p>
     <div class="dlg-btns" style="justify-content:flex-start;flex-wrap:wrap">${S.admin ? `<button class="btn ghost" data-dlg-open="mgrs">공장 밖 담당자</button><button class="btn ghost" data-act="visopen">장소별 품목 숨기기</button><button class="btn ghost" data-act="adminoff">관리자 모드 끄기</button>` : `<button class="btn ghost" data-dlg-open="admin">관리자 모드 켜기</button>`}</div></div>`;
   const printCard = `<div class="card" style="margin-top:14px"><h2>구역별 실사표 인쇄</h2>
     <p>재공품 탭 입력을 장소 → 구역별로 표로 뽑습니다(같은 품목도 구역이 다르면 따로). 반기 회계법인 실사 때 대조용입니다. PC에서 열면 깔끔하게 인쇄되고 PDF로도 저장됩니다.</p>
@@ -619,7 +641,7 @@ function setHide(h) { S.hide = h || {}; hideSet = Object.fromEntries(Object.entr
 const hiddenAt = (it, loc) => !!hideSet[loc]?.has(it.key);
 let vis = null;  // {loc, hidden:Set, dirty, q}
 function openVis() {
-  const loc = SHEETS[0].locs.includes(S.loc) ? S.loc : "WK";
+  const loc = SHEETS[0].locs.includes(S.loc) ? S.loc : SHEETS[0].locs[0];
   vis = { loc, hidden: new Set(S.hide[loc] || []), dirty: false, q: "" };
   drawVis();
 }
@@ -726,7 +748,7 @@ function printZones() {
   // 장소 전체 합계: 장소 맨 뒤에 그 장소 모든 구역을 합쳐서 (사용자 요청 2026-12-09)
   const all = active().filter(e => sheetOf(e) === "wip"), locSum = {};
   for (const l of new Set(all.map(e => e.loc))) locSum[l] = wipSumOf(all.filter(e => e.loc === l));
-  window.openZonePrint({ title: "진천2 재공품", month: monthLabel(S.month), headers: ["입력 시각", "품명", "규격", "길이", "특이사항", "입력식", "수량", "중량(kg)"], numCols: [6, 7],
+  window.openZonePrint({ title: SITE.wipPrint, month: monthLabel(S.month), headers: ["입력 시각", "품명", "규격", "길이", "특이사항", "입력식", "수량", "중량(kg)"], numCols: [6, 7],
     widths: [11, 15, 12, 10, 13, 12, 10, 12], sum: { headers: ["품명", "규격", "길이", "특이사항", "건수", "합계", "중량(kg)"], widths: [20, 16, 12, 16, 9, 13, 14], numCols: [4, 5, 6] }, locSum, sections });
 }
 /* 품목별 합계: 같은 품목·길이(또는 중량)·특이사항은 합쳐서 건수·수량·중량 (구역 표 아래, 장소 전체 합계에 씀, 2026-12-09) */
@@ -920,6 +942,8 @@ function setMonth(m) {
   setHide(store.get("wip-hide", {}));
   S.sheet = store.get("wip-sheet", "wip"); S.tab = store.get("wip-tab", "input");
   S.loc = store.get("wip-loc-" + S.sheet, SHEETS.find(s => s.key === S.sheet).locs[0]);
+  if (!SHEETS.find(s => s.key === S.sheet).locs.includes(S.loc)) S.loc = SHEETS.find(s => s.key === S.sheet).locs[0];
+  S.opts = store.get("rm-opts", {}); renderOff();
   const now = new Date(), end = addMonth(ym(now), 1), opts = [];
   for (let m = FIRST_MONTH; m <= end; m = addMonth(m, 1)) opts.unshift(m);
   $("monthSel").innerHTML = opts.map(m => `<option value="${m}">${monthLabel(m)}</option>`).join("");

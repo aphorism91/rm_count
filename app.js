@@ -3,12 +3,20 @@
  * 모든 저장은 이 폰의 대기열(outbox)을 거쳐 보낸다. 통신이 끊겨도 입력이 사라지지 않고, 연결되면 자동으로 보낸다.
  */
 const API = (window.APP_CONFIG || {}).apiUrl || "";
-const LOCS = [
-  { key: "I", name: "야적장" }, { key: "M", name: "야적장2" }, { key: "K", name: "에스제이" },
-  { key: "O", name: "동일" }, { key: "S", name: "스카이" },
-];
-/* 야적장·야적장2는 공장 관리자가 직접 세므로 검증하지 않는다 (사용자 요청 2026-12-17) */
-const VER_SKIP = new Set(["I", "M"]);
+/* 공장 설정 (2026-12-17): 앱 코드는 공장끼리 같이 쓰고, 공장마다 다른 것은 그 폴더 config.js 의 site 에 적는다.
+ * site 가 없으면 진천2 (지금 주소). 새 공장은 webapp/<폴더>/config.js 에 site 를 넣는다 (make_site.py 가 만든다).
+ * ns: 이 폰에 저장하는 값의 이름 앞에 붙인다 (같은 폰에서 두 공장을 써도 대기열·로그인이 섞이지 않게). 진천2는 "" 그대로 */
+const SITE = Object.assign({
+  id: "jc2", ns: "", name: "진천2", title: "진천2 원자재 실사",
+  locs: [
+    { key: "I", name: "야적장" }, { key: "M", name: "야적장2" }, { key: "K", name: "에스제이" },
+    { key: "O", name: "동일" }, { key: "S", name: "스카이" },
+  ],
+  verSkip: ["I", "M"],  // 야적장·야적장2는 공장 관리자가 직접 세므로 검증하지 않는다 (사용자 요청 2026-12-17)
+  wipDefault: true,     // 재공품 화면: 관리자가 아직 켜고 끄지 않았을 때
+}, (window.APP_CONFIG || {}).site || {});
+const LOCS = SITE.locs;
+const VER_SKIP = new Set(SITE.verSkip);
 const verLocs = () => LOCS.filter(l => !VER_SKIP.has(l.key));
 /* 실사 대상이 아니어서 입력 목록에서 숨기는 품목 (집계표에는 그대로 있음) */
 const firstNum = spec => Number((String(spec).match(/\d+(\.\d+)?/) || [])[0]);
@@ -50,9 +58,16 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const fmt = n => (Math.round(n * 10) / 10).toLocaleString("ko-KR");
 const fmtInt = n => Math.round(n).toLocaleString("ko-KR");
 const store = {
-  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v) } catch { return d } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} },
+  get(k, d) { try { const v = localStorage.getItem(SITE.ns + k); return v == null ? d : JSON.parse(v) } catch { return d } },
+  set(k, v) { try { localStorage.setItem(SITE.ns + k, JSON.stringify(v)) } catch {} },
 };
+/* 공장 이름: 화면 제목 */
+document.title = SITE.title;
+document.querySelectorAll("header .top h1, #setupTitle").forEach(h => h.textContent = SITE.title);
+if (SITE.accent) document.documentElement.style.setProperty("--accent", SITE.accent);  // 공장마다 색을 달리해 어느 앱인지 바로 보이게
+/* 재공품 화면 사용 (관리자가 켜고 끈다, 구글 시트 '설정' 탭). 아직 안 정했으면 공장 기본값 */
+const wipOn = () => S.opts && S.opts.wip ? S.opts.wip === "on" : !!SITE.wipDefault;
+function renderWipLink() { const a = document.getElementById("wipLink"); if (a) a.hidden = !wipOn() }
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
 
 /* 계산식: 숫자, ×(*), + 만 허용. 400×7+334 → 3134 */
@@ -276,6 +291,21 @@ async function saveVis(btn) {
   toast(`${locName(vis.loc)} 품목 설정을 저장했습니다`);
   drawVis(); renderAll();
 }
+/* 관리자: 재공품 화면 켜기·끄기 (구글 시트 '설정' 탭에 저장, 모든 폰에 적용) */
+async function setWipOpt(btn) {
+  const val = btn.dataset.on;
+  btn.disabled = true; btn.textContent = "저장 중…";
+  let j;
+  try { j = await apiPost({ action: "setopt", key: "wip", val, by: S.me }) } catch { j = { ok: false, error: "net" } }
+  if (j.ok === false) {
+    toast(j.error === "net" ? "통신이 안 됩니다. 연결된 곳에서 다시 눌러 주세요." : j.error === "action" ? "저장소가 아직 새 버전이 아닙니다 (Code.gs 새 버전 배포 필요)." : DLG_ERR[j.error] || `저장하지 못했습니다 (${j.error}).`);
+    if (j.error === "admin" || j.error === "noadmin") { adminOff(); return }
+    renderTab(); return;
+  }
+  S.opts = j.opts || { ...S.opts, wip: val }; store.set("rm-opts", S.opts);
+  renderWipLink(); renderTab();
+  toast(val === "on" ? "재공품 화면을 켰습니다" : "재공품 화면을 껐습니다");
+}
 async function setMonth(m) {
   S.month = m; store.set("rm-month", m);
   const c = catalogFor(m);
@@ -369,6 +399,7 @@ async function refresh() {
     S.locks = j.locks || {};
     S.mgrs = j.mgrs || {};
     if (j.hide) { setHide(j.hide); store.set("rm-hide", S.hide) }
+    if (j.opts) { S.opts = j.opts; store.set("rm-opts", S.opts); renderWipLink() }
     S.vers = j.vers || {}; S.verOk = !!j.vers; store.set("rm-vers-" + month, S.vers); store.set("rm-verok", S.verOk);
     store.set("rm-cache-" + month, S.server);
     store.set("rm-locks-" + month, S.locks);
@@ -561,7 +592,7 @@ function printZones() {
   // 장소 전체 합계: 장소 맨 뒤에 그 장소 모든 구역을 품목별로 합쳐서 (사용자 요청 2026-12-09)
   const locSum = {};
   for (const l of new Set(active().map(e => e.loc))) locSum[l] = sumOf(active().filter(e => e.loc === l));
-  window.openZonePrint({ title: "진천2 원자재 실사", month: monthLabel(S.month), headers: ["입력 시각", "품목군", "규격·길이", "입력식", "수량(本)", "중량(kg)"], numCols: [4, 5],
+  window.openZonePrint({ title: SITE.title, month: monthLabel(S.month), headers: ["입력 시각", "품목군", "규격·길이", "입력식", "수량(本)", "중량(kg)"], numCols: [4, 5],
     widths: [12, 24, 20, 17, 10, 12], sum: { headers: ["품목군", "규격·길이", "건수", "합계(本)", "중량(kg)"], widths: [34, 28, 10, 13, 15], numCols: [2, 3, 4] }, locSum, sections });
 }
 /* 품목별 합계: 같은 품목을 여러 번 넣었으면 합쳐서 건수·수량·중량 (구역 표 아래, 장소 전체 합계에 씀, 2026-12-09) */
@@ -1158,6 +1189,11 @@ function renderSum() {
       <button class="btn" id="pinBtn">담당자 PIN 정하기</button>
       <button class="btn" id="visBtn">구역별 품목·길이</button>
       <button class="btn ghost" id="adminOffBtn">관리자 모드 끄기</button>
+    </div>
+    <div class="card">
+      <h2>재공품 화면</h2>
+      <p>위 [재공품 →] 버튼과 재공품 입력 화면을 이 공장 모든 폰에서 ${wipOn() ? "<b>쓰고 있습니다</b>" : "<b>쓰지 않습니다</b> (버튼이 안 보입니다)"}. 끄더라도 이미 넣은 재공품 기록은 그대로 남습니다.</p>
+      <button class="btn${wipOn() ? " ghost" : ""}" id="wipOptBtn" data-on="${wipOn() ? "off" : "on"}">${wipOn() ? "재공품 화면 끄기" : "재공품 화면 켜기"}</button>
     </div>` : ""}
     <div class="card">
       <h2>이 폰 설정</h2>
@@ -1468,6 +1504,7 @@ document.addEventListener("click", ev => {
   if (t.dataset.dlg) { t.dataset.dlg === "ok" ? submitDlg() : t.dataset.dlg === "prev" ? loadPrevMgrs() : closeDlg(); return }
   if (t.id === "adminBtn") { openDlg("admin"); return }
   if (t.id === "adminOffBtn") { adminOff("관리자 모드를 껐습니다"); return }
+  if (t.id === "wipOptBtn") { setWipOpt(t); return }
   if (t.id === "mgrBtn") { openDlg("mgrs"); return }
   if (t.id === "pinBtn") { openDlg("pins"); return }
   if (t.id === "grpBtn") { openGrp(); return }
@@ -1611,6 +1648,7 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
   // 글자 크게(가+)는 잘 안 써서 없앴다 (사용자 요청 2026-12-17). 켜 두었던 폰도 원래 크기로 돌린다
   if (localStorage.getItem("rm-big") != null) localStorage.removeItem("rm-big");
   setHide(store.get("rm-hide", {}));
+  S.opts = store.get("rm-opts", {}); renderWipLink();
   $("lloc").insertAdjacentHTML("beforeend", LOCS.map(l => `<option value="${l.key}">${l.name}</option>`).join(""));
   $("cloc").insertAdjacentHTML("beforeend", LOCS.map(l => `<option value="${l.key}">${l.name}</option>`).join(""));
   try { await loadCatalogs() } catch { $("itemList").innerHTML = `<div class="empty">품목 목록을 불러오지 못했습니다. 통신을 확인하고 새로고침해 주세요.</div>`; return }
