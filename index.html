@@ -3,24 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0f7b6c">
+<meta name="theme-color" content="#1f5fbf">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="음성1실사">
+<meta name="apple-mobile-web-app-title" content="원자재실사">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="../icon-192.png">
-<link rel="apple-touch-icon" href="../icon-192.png">
-<title>음성1공장 원자재 실사</title>
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>진천2 원자재 실사</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
-<link rel="stylesheet" href="../app.css">
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
 
 <header>
   <div class="wrap">
-    <div class="top"><h1>음성1공장 원자재 실사</h1><div class="right"><select id="monthSel" class="month" aria-label="조사월"><option>불러오는 중</option></select><div class="subrow"><a class="formlink" id="wipLink" href="wip.html">재공품 →</a><span class="adm" id="admBadge" hidden>관리자</span><span class="sync" id="sync"></span></div></div></div>
+    <div class="top"><h1>진천2 원자재 실사</h1><div class="right"><select id="monthSel" class="month" aria-label="조사월"><option>불러오는 중</option></select><div class="subrow"><a class="formlink" id="wipLink" href="wip.html">재공품 →</a><span class="adm" id="admBadge" hidden>관리자</span><span class="sync" id="sync"></span></div></div></div>
     <div class="locs" id="locBar" role="group" aria-label="조사 장소"></div>
   </div>
   <div class="tabs" role="tablist">
@@ -117,7 +117,7 @@
 
 <div class="setup" id="setup" hidden>
   <form id="setupForm" autocomplete="off">
-    <h2 id="setupTitle">음성1공장 원자재 실사</h2>
+    <h2 id="setupTitle">진천2 원자재 실사</h2>
     <p>처음 한 번만 입력하면 이 폰에 기억됩니다. 입력 기록에 이름이 함께 남습니다.</p>
     <div id="setStep1"><label>현장 코드<input id="setCode" inputmode="numeric" maxlength="12" placeholder="관리자에게 받은 숫자"></label></div>
     <div id="setStep2" hidden>
@@ -132,9 +132,9 @@
   </form>
 </div>
 <script src="config.js"></script>
-<script src="../print.js"></script>
-<script src="../verify.js"></script>
-<script src="../xlsx.js"></script>
-<script src="../app.js"></script>
+<script src="print.js"></script>
+<script src="verify.js"></script>
+<script src="xlsx.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
