@@ -360,7 +360,7 @@ function merge() {
 function mergeAndRender(force) {
   merge();
   const sig = JSON.stringify([S.entries, S.locks, S.mgrs, S.me, S.admin, S.hide, S.ver, S.verOk]);
-  if (force || sig !== S.sig) { S.sig = sig; renderAll() } else { renderBanners(); renderSync() }
+  if (force || sig !== S.sig) { S.sig = sig; renderSoon() } else { renderBanners(); renderSync() }
 }
 
 async function refresh() {
@@ -417,7 +417,7 @@ async function loadPrev() {
     store.set("rm-cache-" + m, j.entries || []);
     setPrev(m, j.entries || []);
   } catch { return }  // 통신이 안 되면 이 폰에 받아둔 지난달 자료를 쓴다
-  renderAll();
+  renderSoon();
   if (sheet && !sheet.dirty) updateDisplay();
 }
 
@@ -868,7 +868,25 @@ $("setupForm").addEventListener("submit", async ev => {
 });
 
 /* ---------- 화면 ---------- */
-function renderAll() { renderLocBar(); renderBanners(); renderSync(); renderTab(); if (sheet && !sheet.dirty) drawPrev() }
+function renderAll() { renderPending = false; renderLocBar(); renderBanners(); renderSync(); renderTab(); if (sheet && !sheet.dirty) drawPrev() }
+/* 저장·주기적 새로 받기로 바뀐 화면은 '손이 쉴 때' 그린다 (2026-12-17).
+ * 품목 목록(290여 개)을 통째로 새로 그리는 동안(폰에서 0.1~0.3초) 손가락이 닿아 있던 버튼이 바뀌면 누른 게 사라졌다.
+ * 그래서 화면에 손가락이 닿아 있거나 방금 뗐을 때(0.3초), 입력 창이 열려 있을 때는 알림줄만 고치고 나머지는 미룬다 */
+let renderPending = false, renderTimer = null, ptrDown = 0, ptrAt = 0;
+const handBusy = () => ptrDown > 0 || Date.now() - ptrAt < 300 || !!sheet;
+function renderSoon() {
+  if (!handBusy()) { renderAll(); return }
+  renderPending = true; renderBanners(); renderSync();
+  clearTimeout(renderTimer); renderTimer = setTimeout(renderLater, 350);
+}
+function renderLater() {
+  if (!renderPending) return;
+  if (handBusy()) { clearTimeout(renderTimer); renderTimer = setTimeout(renderLater, 350); return }
+  renderAll();
+}
+document.addEventListener("pointerdown", () => { ptrDown++; ptrAt = Date.now() }, true);
+["pointerup", "pointercancel"].forEach(t => document.addEventListener(t, () => { ptrDown = Math.max(0, ptrDown - 1); ptrAt = Date.now() }, true));
+window.addEventListener("blur", () => { ptrDown = 0 });
 function renderSync() {
   $("admBadge").hidden = !S.admin;
   const el = $("sync");
@@ -1229,7 +1247,7 @@ function updateDisplay() {
   $("saveBtn").textContent = sheet.dup ? "또 저장" : saveLabel();
 }
 const saveLabel = () => sheet.ver ? (sheet.editing ? "이 수량으로 확인" : "추가하고 확인") : sheet.editing ? "수정 저장" : "저장";
-function closeSheet() { sheet = null; $("sheetRoot").innerHTML = "" }
+function closeSheet() { sheet = null; $("sheetRoot").innerHTML = ""; if (renderPending) { clearTimeout(renderTimer); renderTimer = setTimeout(renderLater, 350) } }
 function prevHtml() {
   const it = sheet.it;
   if (sheet.ver) return "";
@@ -1337,13 +1355,19 @@ function saveSheet() {
   closeSheet();
 }
 
-/* ⌫ 길게 누르면(0.5초) 한 번에 다 지운다 (사용자 요청 2026-11-18). 손을 뗄 때 오는 click 은 한 글자 지우기로 치지 않는다 */
-let lpTimer = null, lpFired = false;
-const lpDone = () => { const f = lpFired; lpFired = false; return f };
+/* 키패드는 손가락이 닿는 순간 받는다 (2026-12-17). 예전엔 손을 뗄 때 오는 click 으로 받아서
+ * 장갑을 끼거나 손가락이 조금 미끄러지면 폰이 '민 것'으로 보고 숫자가 빠졌다. 뒤따르는 click 은 무시한다.
+ * ⌫ 는 닿는 순간 한 글자 지우고, 0.5초 넘게 누르고 있으면 다 지운다 (사용자 요청 2026-11-18) */
+let lpTimer = null, keyPtrAt = 0;
 document.addEventListener("pointerdown", ev => {
-  if (!ev.target.closest?.('[data-k="back"]')) return;
-  lpFired = false; clearTimeout(lpTimer);
-  lpTimer = setTimeout(() => { lpFired = true; keepFields(); press("clear"); navigator.vibrate?.(30) }, 500);
+  if (ev.button > 0) return;
+  const t = ev.target.closest?.(".k[data-k]");
+  if (!t || t.disabled || !sheet) return;
+  keyPtrAt = Date.now();
+  keepFields(); press(t.dataset.k);
+  if (t.dataset.k !== "back") return;
+  clearTimeout(lpTimer);
+  lpTimer = setTimeout(() => { if (!sheet) return; keepFields(); press("clear"); navigator.vibrate?.(30) }, 500);
 });
 ["pointerup", "pointercancel", "pointerleave"].forEach(t => document.addEventListener(t, () => clearTimeout(lpTimer), true));
 document.addEventListener("contextmenu", ev => { if (ev.target.closest?.(".k")) ev.preventDefault() });
@@ -1437,7 +1461,7 @@ document.addEventListener("click", ev => {
   if (!sheet) return;
   if (t.dataset.act === "close") { closeSheet(); return }
   if (t.dataset.sloc) { sheet.loc = t.dataset.sloc; sheet.dup = null; keepFields(); drawSheet(); return }
-  if (t.dataset.k) { if (t.dataset.k === "back" && lpDone()) return; keepFields(); press(t.dataset.k); return }
+  if (t.dataset.k) { if (Date.now() - keyPtrAt < 1500) return; keepFields(); press(t.dataset.k); return }  // 손가락으로 누른 건 pointerdown 에서 이미 받았다
   if (t.dataset.act === "save") { keepFields(); t.disabled = true; saveSheet(); return }
   if (t.dataset.act === "canceledit") { sheet.editing = null; sheet.expr = ""; drawSheet(); return }
   if (t.dataset.act === "zedit") { keepFields(); pickZone(sheet.loc, sheet.zone, z => { if (sheet) { sheet.zone = z; drawSheet() } }); return }

@@ -130,7 +130,7 @@ tfoot td { font-weight: 700 }
 .display.bad .res { color: var(--danger) }
 .memo { margin-top: 8px }
 .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px }
-.k { touch-action: manipulation; user-select: none; -webkit-user-select: none; border: 0; background: var(--key); border-radius: 10px; height: 54px; font-family: var(--font-num); font-size: 22px; font-weight: 600 }
+.k { touch-action: none; user-select: none; -webkit-user-select: none; border: 0; background: var(--key); border-radius: 10px; height: 54px; font-family: var(--font-num); font-size: 22px; font-weight: 600 }
 .k:active { filter: brightness(.92) }
 .k.op { color: var(--accent); background: var(--accent-soft) }
 .k.fn { font-family: var(--font-body); font-size: 15px; font-weight: 500 }
