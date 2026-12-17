@@ -12,6 +12,7 @@ const SITE = Object.assign({
     { key: "I", name: "야적장" }, { key: "M", name: "야적장2" }, { key: "K", name: "에스제이" },
     { key: "O", name: "동일" }, { key: "S", name: "스카이" },
   ],
+  sheet: "진천2공장",  // 원자재집계 엑셀에서 채울 시트 (엑셀로 받기)
   verSkip: ["I", "M"],  // 야적장·야적장2는 공장 관리자가 직접 세므로 검증하지 않는다 (사용자 요청 2026-12-17)
   wipDefault: true,     // 재공품 화면: 관리자가 아직 켜고 끄지 않았을 때
 }, (window.APP_CONFIG || {}).site || {});
@@ -291,6 +292,61 @@ async function saveVis(btn) {
   toast(`${locName(vis.loc)} 품목 설정을 저장했습니다`);
   drawVis(); renderAll();
 }
+/* ---------- 엑셀로 받기 (관리자, 2026-12-17): 그달 원자재집계 엑셀을 고르면 입력값을 채운 새 파일. 만드는 일은 xlsx.js ----------
+ * 파일은 이 폰·PC 안에서만 만든다. 구글 시트에서 그달 입력을 새로 받아서 채운다 */
+S.xl = null;  // {busy, name, err, report, url, out, month, pend}
+function xlCardHtml() {
+  const x = S.xl && S.xl.month === S.month ? S.xl : null;
+  const open = LOCS.filter(l => !isLocked(l.key)).map(l => l.name);
+  const r = x && x.report;
+  const row = e => `<li>${esc(locName(e.loc))} · 행 ${e.r ?? "-"} ${esc(e.custom ? e.custom.name : `${grpLabel(e.grp)} ${e.spec}${e.len ?? ""}`)} · ${esc(e.expr)}${e.zone ? ` · 구역 ${esc(e.zone)}` : ""}</li>`;
+  return `<div class="card" id="xlCard">
+    <h2>엑셀로 받기</h2>
+    <p>그달 <b>원자재집계 엑셀(.xlsx)</b>을 고르면 ${esc(monthLabel(S.month))} 입력값을 채운 새 파일을 내려받습니다. 고른 원본 파일은 바뀌지 않고, 파일은 이 기기 안에서만 만들어집니다.</p>
+    <p>· 장소별 수량 칸에 입력식 그대로 (예: =400*7+334) · 옆 TAG NO. 칸에 구역 번호 · 맨 뒤에 '모바일입력내역' 시트</p>
+    ${open.length ? `<p class="xlwarn">아직 잠그지 않은 장소가 있습니다 (${esc(open.join(", "))}). 그래도 받을 수 있지만, 입력이 더 들어오면 다시 받아야 합니다.</p>` : ""}
+    <input type="file" id="xlFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+    ${x && x.busy ? `<p><b>${esc(x.name)}</b> 채우는 중…</p>` : ""}
+    ${x && x.err ? `<p class="xlwarn">${esc(x.err)}</p>` : ""}
+    ${r ? `<p>📄 <b>${esc(x.name)}</b> · 시트 '${esc(SITE.sheet)}'${x.pend ? ` · <b>이 폰에 아직 안 보낸 입력 ${x.pend}건은 빠졌습니다 (보낸 뒤 다시 받기)</b>` : ""}</p>
+      <div class="tbl"><table><thead><tr><th>장소</th><th>칸</th><th>입력 합계</th><th>엑셀</th><th></th></tr></thead>
+      <tbody>${[...r.per].sort((a, b) => ((LOCS.findIndex(l => l.key === a.key) + 99) % 99) - ((LOCS.findIndex(l => l.key === b.key) + 99) % 99)).map(p => `<tr><td>${esc(p.name)}</td><td>${p.col ? p.col + (p.tag ? " · " + p.tag : "") : "없음"}</td><td class="num">${fmt(p.inQty)}</td><td class="num">${p.col ? fmt(p.xlQty) : "-"}</td><td>${Math.abs(p.inQty - p.xlQty) < 1e-6 ? "<b class=\"xlok\">맞음</b>" : "<b class=\"xlbad\">다름</b>"}</td></tr>`).join("") || `<tr><td colspan="5">그달 입력이 없습니다</td></tr>`}</tbody></table></div>
+      <p>채운 칸 ${r.cells}개 · 입력 ${r.live}건 (삭제 ${r.n - r.live}건은 기록 시트에만) · 구역 있는 입력 ${r.zones}건${r.customs.length ? ` · 추가품목 ${r.customs.length}건 → '추가품목(모바일)' 시트` : ""}</p>
+      ${r.unmatched.length ? `<div class="xlwarn">행을 못 찾은 입력 ${r.unmatched.length}건 (엑셀에 안 들어감, 직접 넣어 주세요)<ul>${r.unmatched.slice(0, 30).map(row).join("")}</ul></div>` : ""}
+      ${r.noCol.length ? `<div class="xlwarn">엑셀에 장소 칸이 없어 못 넣은 입력 ${r.noCol.length}건<ul>${r.noCol.slice(0, 30).map(row).join("")}</ul></div>` : ""}
+      ${r.noTag.length ? `<p class="xlwarn">구역이 있는데 TAG NO. 칸이 없는 장소: ${esc(r.noTag.join(", "))} (구역은 '모바일입력내역' 시트에만 남음)</p>` : ""}
+      ${r.overwritten.length ? `<p class="xlwarn">원래 값이 있던 칸을 덮어썼습니다: ${esc(r.overwritten.slice(0, 20).join(", "))}${r.overwritten.length > 20 ? " …" : ""}</p>` : ""}
+      <a class="btn" id="xlDown" href="${x.url}" download="${esc(x.out)}">⬇ ${esc(x.out)}</a>` : ""}
+    <button class="btn${r ? " ghost" : ""}" id="xlPick"${x && x.busy ? " disabled" : ""}>${r ? "다른 파일 고르기" : "집계 엑셀 고르기"}</button>
+  </div>`;
+}
+function drawXl() { const c = $("xlCard"); if (c) c.outerHTML = xlCardHtml() }
+async function runXl(file) {
+  if (!file) return;
+  if (S.xl && S.xl.url) URL.revokeObjectURL(S.xl.url);
+  const month = S.month;
+  S.xl = { busy: true, name: file.name, month }; drawXl();
+  const fail = msg => { S.xl = { name: file.name, month, err: msg }; drawXl() };
+  if (!window.CountXlsx || !CountXlsx.canZip()) return fail("이 브라우저에서는 엑셀을 만들 수 없습니다. 크롬이나 사파리를 최신으로 업데이트해 주세요.");
+  if (!/\.xlsx$/i.test(file.name)) return fail(".xlsx 파일만 됩니다. 예전 .xls 파일이면 엑셀에서 '다른 이름으로 저장 → Excel 통합 문서(.xlsx)'로 바꿔서 골라 주세요.");
+  let entries;
+  try { const j = await apiGet({ action: "list", month }); if (!j.entries) throw 0; entries = j.entries }
+  catch { return fail("구글 시트에서 그달 입력을 받지 못했습니다. 통신이 되는 곳에서 다시 해 주세요.") }
+  const pend = S.outbox.length;  // 아직 구글 시트에 안 간 것은 엑셀에도 안 들어간다
+  try {
+    const res = await CountXlsx.fill(await file.arrayBuffer(), { sheet: SITE.sheet, entries, locName });
+    S.xl = { name: file.name, month, report: res.report, url: URL.createObjectURL(res.blob), out: file.name.replace(/\.xlsx$/i, "") + "_실사반영.xlsx", pend };
+    drawXl();
+  } catch (err) {
+    const m = String(err && err.message);
+    fail(m === "sheet" ? `이 파일에 '${SITE.sheet}' 시트가 없습니다${err.sheets ? ` (있는 시트: ${err.sheets.join(", ")})` : ""}. 그달 ${SITE.name} 원자재집계 파일이 맞는지 확인해 주세요.`
+      : m === "zip" || m === "xlsx" ? "엑셀(.xlsx) 파일을 읽지 못했습니다. 파일이 열려 있거나 암호가 걸려 있지 않은지 확인해 주세요."
+      : m === "browser" ? "이 브라우저에서는 엑셀을 만들 수 없습니다. 크롬이나 사파리를 최신으로 업데이트해 주세요."
+      : `엑셀을 만들지 못했습니다 (${m}). PC의 Claude에게 반영을 부탁해 주세요.`);
+  }
+}
+document.addEventListener("change", ev => { if (ev.target.id === "xlFile") { const f = ev.target.files[0]; ev.target.value = ""; runXl(f) } });
+
 /* 관리자: 재공품 화면 켜기·끄기 (구글 시트 '설정' 탭에 저장, 모든 폰에 적용) */
 async function setWipOpt(btn) {
   const val = btn.dataset.on;
@@ -1178,7 +1234,7 @@ function renderSum() {
     </div>
     <div class="card">
       <h2>PC 엑셀에 반영하기</h2>
-      <p>입력은 구글 시트에 바로 저장됩니다. 조사가 끝나면 PC의 Claude에게 <b>"${Number(S.month.split("-")[1])}월 재고조사 반영해줘"</b>라고 하면 그달 원자재집계 파일의 장소별 수량 칸에 계산식 그대로(예: =400*7+334) 넣은 새 파일을 만듭니다.</p>
+      <p>입력은 구글 시트에 바로 저장됩니다. 조사가 끝나면 관리자가 아래 <b>[엑셀로 받기]</b>에서 그달 원자재집계 파일을 고르면 장소별 수량 칸에 계산식 그대로(예: =400*7+334) 넣은 새 파일을 받을 수 있습니다.</p>
       <p>품목 목록: ${esc(monthLabel(S.cat.month))} 집계표 기준${S.cat.month !== S.month ? " (그달 집계표가 아직 없어 이전 달 목록을 씁니다)" : ""}.</p>
       <p>전체 품목 ${S.items.length}개 중 ${touched}개 입력됨${customs ? ` · 추가품목 ${customs}건(별도 시트로 정리)` : ""}.</p>
     </div>
@@ -1194,7 +1250,8 @@ function renderSum() {
       <h2>재공품 화면</h2>
       <p>위 [재공품 →] 버튼과 재공품 입력 화면을 이 공장 모든 폰에서 ${wipOn() ? "<b>쓰고 있습니다</b>" : "<b>쓰지 않습니다</b> (버튼이 안 보입니다)"}. 끄더라도 이미 넣은 재공품 기록은 그대로 남습니다.</p>
       <button class="btn${wipOn() ? " ghost" : ""}" id="wipOptBtn" data-on="${wipOn() ? "off" : "on"}">${wipOn() ? "재공품 화면 끄기" : "재공품 화면 켜기"}</button>
-    </div>` : ""}
+    </div>
+    ${xlCardHtml()}` : ""}
     <div class="card">
       <h2>이 폰 설정</h2>
       <p>입력자: <b>${esc(S.me || "-")}</b>${S.admin ? " · <b>관리자 모드</b>" : ""}</p>
@@ -1505,6 +1562,7 @@ document.addEventListener("click", ev => {
   if (t.id === "adminBtn") { openDlg("admin"); return }
   if (t.id === "adminOffBtn") { adminOff("관리자 모드를 껐습니다"); return }
   if (t.id === "wipOptBtn") { setWipOpt(t); return }
+  if (t.id === "xlPick") { $("xlFile").click(); return }
   if (t.id === "mgrBtn") { openDlg("mgrs"); return }
   if (t.id === "pinBtn") { openDlg("pins"); return }
   if (t.id === "grpBtn") { openGrp(); return }

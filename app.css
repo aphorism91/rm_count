@@ -426,3 +426,10 @@ html.big body { zoom: 1.2 }
 .vsheet b { color: var(--fg); font-family: var(--font-num) }
 #verRoot .scrim { z-index: 30 }
 #verRoot .search { padding: 10px 14px 6px }
+
+/* 엑셀로 받기 (2026-12-17) */
+#xlCard .xlwarn { background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 7px 9px; font-size: 13px; margin: 8px 0 }
+#xlCard .xlwarn ul { margin: 4px 0 0; padding-left: 18px }
+#xlCard .xlok { color: var(--ok) }
+#xlCard .xlbad { color: var(--danger, #c0392b) }
+#xlCard a.btn { display: block; text-align: center; text-decoration: none; margin: 8px 0; word-break: break-all }
