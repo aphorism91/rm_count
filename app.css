@@ -142,6 +142,28 @@ tfoot td { font-weight: 700 }
 .k.save[disabled] { opacity: .45 }
 .prev { margin-top: 14px }
 .prev h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 500 }
+/* 이 품목 기록: 키패드 위, 평소엔 한 줄(건수·합계 + 최근 1건). 높이가 늘 같아 키패드가 같은 자리에 온다 */
+#prevBox { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px 0; background: var(--bg); min-height: 70px }
+#prevBox .ph3 { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); min-height: 26px; white-space: nowrap; overflow: hidden }
+#prevBox .ph3 b { color: var(--fg); font-weight: 700 }
+#prevBox .ph3 span { overflow: hidden; text-overflow: ellipsis }
+#prevBox .pmore { margin-left: auto; flex: none; border: 0; background: var(--accent-soft); color: var(--accent); border-radius: 6px; padding: 3px 9px; font-size: 12.5px; font-weight: 700 }
+#prevBox .pempty { color: var(--muted); font-size: 13px; padding: 7px 0 9px }
+#prevBox .prow { grid-template-columns: 1fr auto; border-top: 0; padding: 5px 0 7px }
+#prevBox.open .prow { border-top: 1px solid var(--line) }
+#prevBox.open .plist { max-height: 42vh; overflow-y: auto; overscroll-behavior: contain }
+.grab { width: 44px; height: 5px; border-radius: 3px; background: var(--line); margin: -4px auto 8px }
+.sheet .sheet-head { touch-action: none }
+.sheet .sheet-head .x { width: 46px; height: 46px; font-size: 21px; border: 1px solid var(--line) }
+.sheet.drag { transition: none }
+.sheet.back { transition: transform .18s ease-out }
+/* 넣던 중에 닫으려 할 때 묻는 창 */
+.askclose-scrim { position: fixed; inset: 0; z-index: 24; background: rgb(10 14 20 / .35) }
+.askclose { position: fixed; left: 24px; right: 24px; top: 34%; z-index: 25; background: var(--surface); border-radius: 14px; padding: 18px; box-shadow: 0 8px 30px rgb(0 0 0 / .3); max-width: 420px; margin: 0 auto }
+.askclose h4 { margin: 0 0 6px; font-size: 17px }
+.askclose p { margin: 0 0 14px; font-size: 14px; color: var(--muted) }
+.askclose .bt { display: flex; gap: 8px; justify-content: flex-end }
+.askclose .bt .danger { color: var(--danger); border-color: var(--danger) }
 .prow { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px }
 .prow .e { font-family: var(--font-num); min-width: 0; overflow-wrap: anywhere }
 .prow .acts { display: flex; gap: 6px }

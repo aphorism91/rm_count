@@ -1175,8 +1175,8 @@ function openSheet(row, opts = {}) {
   const it = row != null ? S.byRow.get(row) : null;
   // opts.ver: 검증에서 연 창 (잠긴 구역도 고치고, 저장하면 확인까지 된다)
   sheet = { it, custom: row == null, loc: opts.loc || S.loc, expr: opts.expr || "", memo: opts.memo || "", editing: opts.editing || null, zone: opts.zone || "", ver: !!opts.ver,
-    cname: opts.cname || "", clen: opts.clen || "", fresh: true };
-  drawSheet();
+    cname: opts.cname || "", clen: opts.clen || "", fresh: true, prevOpen: false };
+  drawSheet(); pushSheetHist();
   // 반기 실사인데 이 장소 구역을 아직 안 정했으면 구역 키패드부터 띄운다
   if (zoneOn() && !sheet.ver && canWrite(sheet.loc) && !isLocked(sheet.loc) && !curZone(sheet.loc)) { const loc = sheet.loc; pickZone(loc, "", z => setZone(loc, z)) }
 }
@@ -1240,16 +1240,83 @@ function updateDisplay() {
   $("saveBtn").textContent = sheet.dup ? "또 저장" : saveLabel();
 }
 const saveLabel = () => sheet.ver ? (sheet.editing ? "이 수량으로 확인" : "추가하고 확인") : sheet.editing ? "수정 저장" : "저장";
-function closeSheet() { sheet = null; $("sheetRoot").innerHTML = ""; if (renderPending) { clearTimeout(renderTimer); renderTimer = setTimeout(renderLater, 350) } }
+function closeSheet() {
+  sheet = null; $("sheetRoot").innerHTML = "";
+  if (renderPending) { clearTimeout(renderTimer); renderTimer = setTimeout(renderLater, 350) }
+  if (sheetHist) { sheetHist = false; skipPop = true; history.back() }  // 창을 열 때 넣어 둔 '뒤로가기 한 칸'을 되돌린다
+}
+/* 닫기 (2026-12-17): 바깥 누르기·✕·끌어내리기·폰 뒤로가기·Esc 는 모두 여기로 온다.
+ * 넣던 수량이 있으면 바로 닫지 않고 "버릴까요?"를 한 번 묻는다. 비어 있으면 바로 닫는다. [저장]은 묻지 않고 닫는다 */
+const sheetDirty = () => !!sheet && !!sheet.expr && (!sheet.editing || sheet.expr !== sheet.editing.expr);
+function tryClose() {
+  if (!sheet) return;
+  if ($("askClose")) return;
+  if (!sheetDirty()) { closeSheet(); return }
+  keepFields();
+  const { val, num } = sheetState();
+  $("sheetRoot").insertAdjacentHTML("beforeend", `<div id="askClose"><div class="askclose-scrim" data-act="keepon"></div>
+    <div class="askclose" role="alertdialog" aria-modal="true" aria-labelledby="askT"><h4 id="askT">넣던 수량을 버릴까요?</h4>
+      <p>${esc(sheet.expr)}${num ? ` (${fmtInt(val)}本)` : ""}을 아직 저장하지 않았습니다.</p>
+      <div class="bt"><button class="btn ghost danger" data-act="discard">버리고 닫기</button><button class="btn" data-act="keepon">계속 입력</button></div></div></div>`);
+  $("askClose").querySelector('[data-act="keepon"].btn').focus();
+}
+const hideAsk = () => $("askClose")?.remove();
+/* 폰 뒤로가기 = 창 닫기: 창을 열 때 기록 한 칸을 넣어 두고, 뒤로가기가 오면 앱 대신 창을 닫는다 */
+let sheetHist = false, skipPop = false, wantPush = false;
+function pushSheetHist() {
+  if (sheetHist) return;
+  if (skipPop) { wantPush = true; return }  // 닫으며 부른 history.back()이 아직 안 끝났으면, 끝난 뒤에 넣는다
+  try { history.pushState({ rmSheet: 1 }, ""); sheetHist = true } catch (_) { }
+}
+window.addEventListener("popstate", () => {
+  if (skipPop) { skipPop = false; if (wantPush) { wantPush = false; if (sheet) pushSheetHist() } return }
+  if (!sheet || !sheetHist) return;
+  sheetHist = false;
+  const zp = document.querySelector(".zpad-scrim");  // 구역 키패드가 떠 있으면 그것만 닫는다
+  if (zp) { zp.click(); pushSheetHist(); return }
+  if ($("askClose")) { hideAsk(); pushSheetHist(); return }
+  if (sheetDirty()) { pushSheetHist(); tryClose(); return }
+  closeSheet();
+});
+/* 창 윗부분(제목 줄)을 아래로 끌어내리면 닫기 */
+let drag = null;
+document.addEventListener("pointerdown", ev => {
+  if (!sheet || ev.button > 0) return;
+  const h = ev.target.closest?.(".grab, .sheet-head");
+  if (!h || ev.target.closest("button")) return;
+  const el = $("sheetEl"); if (!el) return;
+  drag = { y: ev.clientY, dy: 0, el, id: ev.pointerId };
+  el.classList.add("drag");
+});
+document.addEventListener("pointermove", ev => {
+  if (!drag || ev.pointerId !== drag.id) return;
+  drag.dy = Math.max(0, ev.clientY - drag.y);
+  drag.el.style.transform = drag.dy ? `translateY(${drag.dy}px)` : "";
+});
+["pointerup", "pointercancel"].forEach(tp => document.addEventListener(tp, ev => {
+  if (!drag || ev.pointerId !== drag.id) return;
+  const d = drag; drag = null;
+  d.el.classList.remove("drag");
+  if (tp === "pointerup" && d.dy > 90) { d.el.style.transform = ""; tryClose(); return }
+  d.el.classList.add("back"); d.el.style.transform = "";
+  setTimeout(() => d.el.classList.remove("back"), 200);
+}));
+/* 이 품목 기록 (2026-12-17 바꿈): 키패드 위에 두고 평소엔 '건수·합계 + 가장 최근 1건'만 보인다.
+ * 기록이 있든 없든 칸 높이가 같아서 키패드가 품목마다 같은 자리에 온다. [전체 보기]를 누르면 펼쳐지고 창이 위로만 커진다 */
 function prevHtml() {
   const it = sheet.it;
-  if (sheet.ver) return "";
-  const prev = it ? S.entries.filter(e => e.r === it.r && !e.del).sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || ""))) : [];
-  if (!prev.length) return "";
-  return `<h3>이 품목에 입력된 기록 (모든 장소)</h3>${prev.map(e => `
-    <div class="prow"><span class="tag">${isLocked(e.loc) ? LOCK_SVG : ""}${esc(locName(e.loc))}</span><span class="e">${e.zone ? `<b class="ztag">구역 ${esc(e.zone)}</b> ` : ""}${esc(e.expr)} = ${fmtInt(e.qty)}${e.memo ? ` · ${esc(e.memo)}` : ""} · ${esc(whoName(e.by))}</span>
+  if (sheet.ver || sheet.custom) return "";
+  // 지금 넣는 장소의 기록만 (2026-12-17 사용자 요청: 다른 장소 기록은 고칠 수도 없고 헷갈린다)
+  const prev = it ? S.entries.filter(e => e.r === it.r && !e.del && e.loc === sheet.loc).sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || ""))) : [];
+  const ln = esc(locName(sheet.loc));
+  if (!prev.length) return `<div class="ph3"><b>${ln} 이 품목 기록 없음</b></div><div class="pempty">${ln}에 처음 입력하는 품목입니다</div>`;
+  const tot = prev.reduce((s, e) => s + e.qty, 0);
+  const rows = sheet.prevOpen ? prev : prev.slice(-1);
+  return `<div class="ph3"><b>${ln} 기록 ${prev.length}건</b><span>· 합계 ${fmtInt(tot)}本</span>${prev.length > 1 || sheet.prevOpen ? `<button class="pmore" data-act="prevtoggle" aria-expanded="${!!sheet.prevOpen}">${sheet.prevOpen ? "접기 ▴" : "전체 보기 ▾"}</button>` : ""}</div>
+    <div class="plist">${rows.map(e => `
+    <div class="prow"><span class="e">${e.zone ? `<b class="ztag">구역 ${esc(e.zone)}</b> ` : ""}${esc(e.expr)} = ${fmtInt(e.qty)}${e.memo ? ` · ${esc(e.memo)}` : ""} · ${esc(whoName(e.by))}</span>
     <span class="acts">${canChange(e) ? `<button data-edit="${e.id}">수정</button>${sheet.confirmDel === e.id ? `<button class="danger" data-delok="${e.id}">삭제 확인</button>` : `<button data-del="${e.id}">삭제</button>`}`
-      : `<span class="why">${isLocked(e.loc) ? "잠김" : !isMgr(e.loc) ? "담당자만" : "입력자만 수정"}</span>`}</span></div>`).join("")}`;
+      : `<span class="why">${isLocked(e.loc) ? "잠김" : !isMgr(e.loc) ? "담당자만" : "입력자만 수정"}</span>`}</span></div>`).join("")}</div>`;
 }
 /* 수정·삭제: 잠기지 않은 구역에서, 관리자는 전부, 담당자는 자기가 입력한 기록만 */
 const canChange = e => !isLocked(e.loc) && (!!S.admin || (isMgr(e.loc) && e.by === S.me));
@@ -1270,7 +1337,7 @@ function sheetLocsHtml() {
   if (ls.length < 2) return "";
   return `<div class="locs">${ls.map(l => `<button class="loc${isLocked(l.key) ? " locked" : ""}" data-sloc="${l.key}" aria-pressed="${sheet.loc === l.key}">${isLocked(l.key) ? LOCK_SVG : ""}${l.name}</button>`).join("")}</div>`;
 }
-function drawPrev() { const el = $("prevBox"); if (el) el.innerHTML = prevHtml() }
+function drawPrev() { const el = $("prevBox"); if (el) { el.innerHTML = prevHtml(); el.hidden = !el.innerHTML; el.classList.toggle("open", !!sheet.prevOpen) } }
 function drawSheet() {
   if (!sheet) return;
   const { it } = sheet;
@@ -1282,7 +1349,8 @@ function drawSheet() {
     : `<h2>목록에 없는 품목</h2><div class="meta">집계표 '당월 추가품목'으로 따로 정리됩니다</div>`;
   $("sheetRoot").innerHTML = `
     <div class="scrim" data-act="close"></div>
-    <div class="sheet${anim}" role="dialog" aria-modal="true" aria-label="수량 입력">
+    <div class="sheet${anim}" id="sheetEl" role="dialog" aria-modal="true" aria-label="수량 입력">
+      <div class="grab" aria-hidden="true"></div>
       <div class="sheet-head"><div>${head}</div><button class="x" data-act="close" aria-label="닫기">✕</button></div>
       ${sheet.custom ? `<div class="custom-fields"><input id="cname" placeholder="품명·규격 (예: ONE SHEET 63.5×480×)" value="${esc(sheet.cname)}"><input id="clen" inputmode="numeric" placeholder="길이(mm)" value="${esc(sheet.clen)}"></div>` : ""}
       ${sheet.ver ? `<div class="vsheet">${esc(locName(sheet.loc))} 검증 · ${sheet.editing ? `현장이 넣은 수량 <b>${esc(sheet.editing.expr)}${/[×+]/.test(sheet.editing.expr) ? " = " + fmtInt(sheet.editing.qty) : ""}本</b> · 실제로 센 수량을 넣으세요 (없으면 0)` : "빠진 품목 추가"}</div>` : sheetLocsHtml()}
@@ -1294,15 +1362,18 @@ function drawSheet() {
       </div>
       ${zoneOn() ? zoneLineHtml()
         : `<div class="memo"><input id="memo" placeholder="메모 (선택: 섹터 1-11, 랙 위치 등)" value="${esc(sheet.memo)}"></div>`}
+      ${prevBoxHtml()}
       <div class="keys">
         ${["7", "8", "9"].map(k => `<button class="k" data-k="${k}">${k}</button>`).join("")}<button class="k fn" data-k="back" aria-label="한 글자 지우기">⌫</button>
         ${["4", "5", "6"].map(k => `<button class="k" data-k="${k}">${k}</button>`).join("")}<button class="k op" data-k="×">×</button>
         ${["1", "2", "3"].map(k => `<button class="k" data-k="${k}">${k}</button>`).join("")}<button class="k op" data-k="+">+</button>
         <button class="k fn" data-k="clear">지움</button><button class="k" data-k="0">0</button><button class="k save" id="saveBtn" data-act="save" ${ok ? "" : "disabled"} style="grid-column: span 2">${saveLabel()}</button>
       </div>`}
-      <div class="prev" id="prevBox">${prevHtml()}</div>
+      ${!sheet.ver && blockHtml(sheet.loc) ? prevBoxHtml() : ""}
     </div>`;
 }
+/* 키패드가 있으면 키패드 바로 위, 잠김·담당 아님이면 안내 아래에 둔다 */
+function prevBoxHtml() { const h = prevHtml(); return h ? `<div class="prev${sheet.prevOpen ? " open" : ""}" id="prevBox">${h}</div>` : `<div class="prev" id="prevBox" hidden></div>` }
 function press(k) {
   if (!sheet.ver && (isLocked(sheet.loc) || !canWrite(sheet.loc))) return;
   let s = sheet.expr;
@@ -1458,7 +1529,10 @@ document.addEventListener("click", ev => {
   if (t.id === "addCustom") { openSheet(null); return }
   if (t.dataset.row) { openSheet(Number(t.dataset.row)); return }
   if (!sheet) return;
-  if (t.dataset.act === "close") { closeSheet(); return }
+  if (t.dataset.act === "close") { tryClose(); return }
+  if (t.dataset.act === "keepon") { hideAsk(); return }
+  if (t.dataset.act === "discard") { hideAsk(); closeSheet(); return }
+  if (t.dataset.act === "prevtoggle") { sheet.prevOpen = !sheet.prevOpen; sheet.confirmDel = null; drawPrev(); return }
   if (t.dataset.sloc) { sheet.loc = t.dataset.sloc; sheet.dup = null; keepFields(); drawSheet(); return }
   if (t.dataset.k) { if (Date.now() - keyPtrAt < 1500) return; keepFields(); press(t.dataset.k); return }  // 손가락으로 누른 건 pointerdown 에서 이미 받았다
   if (t.dataset.act === "save") { keepFields(); t.disabled = true; saveSheet(); return }
@@ -1497,13 +1571,15 @@ document.addEventListener("change", ev => {
 document.addEventListener("keydown", ev => {
   if (dlg) { if (ev.key === "Enter") { ev.preventDefault(); submitDlg() } else if (ev.key === "Escape") closeDlg(); return }
   if ($("grpRoot").innerHTML && ev.key === "Escape") { closeGrp(); return }
-  if (!sheet || ev.target.tagName === "INPUT") return;
+  if (!sheet) return;
+  if ($("askClose")) { if (ev.key === "Escape") hideAsk(); return }
+  if (ev.target.tagName === "INPUT") return;
   if (/^[0-9]$/.test(ev.key)) press(ev.key);
   else if (ev.key === "*" || ev.key === "x") press("×");
   else if (ev.key === "+") press("+");
   else if (ev.key === "Backspace") press("back");
   else if (ev.key === "Enter") saveSheet();
-  else if (ev.key === "Escape") closeSheet();
+  else if (ev.key === "Escape") tryClose();
 });
 
 /* 다른 사람 입력을 받아오고, 보관 중인 입력을 보낸다: 화면이 켜져 있는 동안 20초마다, 앱으로 돌아올 때, 통신이 다시 될 때 */
