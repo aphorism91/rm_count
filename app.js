@@ -27,12 +27,21 @@ const S = {
   locks: {}, mgrs: {}, admin: "", me: "", pin: "", code: "", outbox: [], rejected: [], sending: false,
   prev: null, prevM: "", cq: "", cloc: "", cfilt: "big", csign: "all", corder: "diff",
   inb: null,
+  vers: {}, ver: {}, verOk: false, vz: null, vtodo: false,  // 검증: 서버 값, 대기열까지 합친 값, 저장소가 검증을 아는지, 보고 있는 구역, 남은 것만
 };
 const isLocked = loc => !!S.locks[loc];
 /* 권한: 구역 담당자는 그 구역 입력·잠금과 자기 기록 수정·삭제, 관리자는 전부 (구글 시트 쪽에서도 같은 규칙으로 막는다) */
+const VER_KEY = "검증";  // 담당자 명단에서 검증 담당자를 적는 줄 (Code.gs 와 같은 이름)
+const MGR_ROWS = [...LOCS, { key: VER_KEY, name: "검증" }];
 const mgrsOf = loc => S.mgrs[loc] || [];
 const isMgr = loc => !!S.me && mgrsOf(loc).includes(S.me);
 const canWrite = loc => !!S.admin || isMgr(loc);
+/* ---------- 검증 (2026-12-17): 관리자·검증 담당자가 현장에서 전수로 세어 보고 한 건씩 확인한다. 화면은 verify.js ----------
+ * 확인할 때의 입력식·구역을 같이 저장하므로, 그 뒤 현장에서 바꾸면 "다시 확인"(redo)이 된다 */
+const canVerify = () => !!S.admin || isMgr(VER_KEY);
+const verState = e => { const v = S.ver[e.id]; return !v ? "" : v.expr !== e.expr || (v.zone || "") !== (e.zone || "") ? "redo" : v.st };
+const verCount = list => ({ n: list.length, done: list.filter(e => { const s = verState(e); return s && s !== "redo" }).length });
+function setVer(e, on) { enqueue({ op: "ver", id: e.id, on, expr: e.expr, zone: e.zone || "", by: S.me, at: new Date().toISOString() }) }
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = n => (Math.round(n * 10) / 10).toLocaleString("ko-KR");
@@ -277,6 +286,7 @@ async function setMonth(m) {
   S.server = store.get("rm-cache-" + m, []);
   S.locks = store.get("rm-locks-" + m, {});
   S.mgrs = store.get("rm-mgrs-" + m, {});
+  S.vers = store.get("rm-vers-" + m, {}); S.vz = null;
   S.inb = null;
   S.loaded = S.server.length > 0; S.sig = "";
   merge(); renderAll();
@@ -335,11 +345,18 @@ function merge() {
     if (op.op === "del") list = list.map(e => e.id === op.id ? { ...e, del: true, delBy: op.by, delAt: op.at, pending: true } : e);
   }
   S.entries = list.map(remap);
+  // 검증도 아직 보내지 못한 것까지 합쳐서 보여준다
+  S.ver = { ...S.vers };
+  for (const op of S.outbox) {
+    if (op.op === "ver") { if (op.on) S.ver[op.id] = { st: "맞음", expr: op.expr, zone: op.zone, by: op.by, at: op.at }; else delete S.ver[op.id] }
+    if (op.op === "edit" && op.ver) S.ver[op.id] = { st: "고침", expr: op.expr, zone: op.zone || "", from: op.from, by: op.by, at: op.at };
+    if (op.op === "add" && op.ver) S.ver[op.entry.id] = { st: "추가", expr: op.entry.expr, zone: op.entry.zone || "", by: op.entry.by, at: op.entry.ts };
+  }
 }
 /* 데이터가 바뀌었을 때만 다시 그린다 (주기적으로 새로 받아도 화면이 깜빡이지 않게) */
 function mergeAndRender(force) {
   merge();
-  const sig = JSON.stringify([S.entries, S.locks, S.mgrs, S.me, S.admin, S.hide]);
+  const sig = JSON.stringify([S.entries, S.locks, S.mgrs, S.me, S.admin, S.hide, S.ver, S.verOk]);
   if (force || sig !== S.sig) { S.sig = sig; renderAll() } else { renderBanners(); renderSync() }
 }
 
@@ -355,6 +372,7 @@ async function refresh() {
     S.locks = j.locks || {};
     S.mgrs = j.mgrs || {};
     if (j.hide) { setHide(j.hide); store.set("rm-hide", S.hide) }
+    S.vers = j.vers || {}; S.verOk = !!j.vers; store.set("rm-vers-" + month, S.vers); store.set("rm-verok", S.verOk);
     store.set("rm-cache-" + month, S.server);
     store.set("rm-locks-" + month, S.locks);
     store.set("rm-mgrs-" + month, S.mgrs);
@@ -430,8 +448,9 @@ function enqueue(op) {
  * 11/30 야적장처럼 수백 건이 쌓이면 한 건씩(건마다 약 3초) 보내느라 오래 걸리고 [지금 보내기]도 안 눌리는 것처럼 보였다.
  * 저장소가 예전 Code.gs 라 batch 를 모르면 예전처럼 한 건씩 보낸다. 보내는 동안 위 알림줄에 남은 건수가 줄어든다 */
 const BATCH = 50;
-const opBody = op => op.op === "add" ? { op: "add", entry: op.entry }
-  : op.op === "edit" ? { op: "edit", id: op.id, expr: op.expr, qty: op.qty, memo: op.memo, zone: op.zone, by: op.by }
+const opBody = op => op.op === "add" ? { op: "add", entry: op.entry, ver: op.ver }
+  : op.op === "edit" ? { op: "edit", id: op.id, expr: op.expr, qty: op.qty, memo: op.memo, zone: op.zone, by: op.by, ver: op.ver }
+  : op.op === "ver" ? { op: "ver", id: op.id, on: op.on, expr: op.expr, zone: op.zone, by: op.by }
   : { op: "del", id: op.id, by: op.by };
 async function flush() {
   if (S.sending || !API || !S.code) return;
@@ -449,6 +468,7 @@ async function flush() {
     if (j.ok !== false) return;
     if (j.error === "locked") { S.rejected.push(op); toast("잠긴 구역이라 저장하지 못한 입력이 있습니다") }
     else if (j.error === "notmgr") { S.rejected.push(op); toast("담당 구역이 아니라 저장하지 못한 입력이 있습니다") }
+    else if (j.error === "notver") { S.rejected.push(op); toast("검증 담당자가 아니라 저장하지 못한 확인이 있습니다") }
     else if (j.error === "owner") toast("다른 사람이 입력한 기록은 수정·삭제할 수 없습니다");
     else toast(`한 건을 저장하지 못했습니다 (${j.error}). 입력 내역을 확인해 주세요.`);
   };
@@ -484,9 +504,9 @@ async function flush() {
   if (sent) await refresh(); else mergeAndRender();
 }
 
-function addEntry(data) {
+function addEntry(data, ver) {
   const entry = { id: newId(), m: S.month, cm: S.cat.month, ...data, by: S.me, ts: new Date().toISOString() };
-  enqueue({ op: "add", entry });
+  enqueue({ op: "add", entry, ...(ver ? { ver: true } : {}) });
   toast(`저장: ${entry.zone ? `구역 ${entry.zone} · ` : ""}${locName(entry.loc)} ${fmtInt(entry.qty)}本`);
 }
 /* 구역(TAG NO.): 반기 실사(6월말·12월말)에만 받는다 (사용자 요청 2026-12-01). 그 밖의 달은 예전처럼 메모(선택).
@@ -561,9 +581,9 @@ function sumOf(list) {
   return { rows, total: `합계 ${fmtInt(list.reduce((s, e) => s + e.qty, 0))}本 · ${fmt(kg)} kg` };
 }
 /* 입력마다 구역(TAG NO.)을 받는다 → 엑셀의 장소별 TAG NO. 칸 */
-function editEntry(e, expr, qty, memo, zone) {
-  enqueue({ op: "edit", id: e.id, expr, qty, memo, zone, by: S.me, at: new Date().toISOString() });
-  toast("수정했습니다 (이전 값은 내역에 남습니다)");
+function editEntry(e, expr, qty, memo, zone, ver) {
+  enqueue({ op: "edit", id: e.id, expr, qty, memo, zone, by: S.me, at: new Date().toISOString(), ...(ver ? { ver: true, from: S.ver[e.id]?.st === "고침" && S.ver[e.id].expr === e.expr ? S.ver[e.id].from : e.expr } : {}) });
+  toast(ver ? `고쳤습니다: ${fmtInt(e.qty)} → ${fmtInt(qty)}本 (현장이 넣은 값은 남습니다)` : "수정했습니다 (이전 값은 내역에 남습니다)");
 }
 function deleteEntry(e) {
   enqueue({ op: "del", id: e.id, by: S.me, at: new Date().toISOString() });
@@ -604,7 +624,7 @@ function adminOff(msg) {
 /* 담당자 칸: 지금 화면에 있는 값을 지키면서 다시 그린다 */
 function mgrInputs() {
   const v = {};
-  LOCS.forEach(l => { const el = $("mgr-" + l.key); if (el) v[l.key] = el.value });
+  MGR_ROWS.forEach(l => { const el = $("mgr-" + l.key); if (el) v[l.key] = el.value });
   return v;
 }
 function drawDlg() {
@@ -650,11 +670,12 @@ function drawDlg() {
       okLabel = "저장";
     }
   } else {
-    const v = dlg.vals || Object.fromEntries(LOCS.map(l => [l.key, mgrsOf(l.key).join(", ")]));
+    const v = dlg.vals || Object.fromEntries(MGR_ROWS.map(l => [l.key, mgrsOf(l.key).join(", ")]));
     body = `<h2>${esc(mon)} 구역 담당자</h2>
        <p>담당자만 그 구역에 입력하고, 자기가 넣은 기록을 수정·삭제하고, 구역을 잠글 수 있습니다. 비워 둔 구역은 관리자만 입력합니다.</p>
        <p>앱에 등록한 이름과 똑같이 쓰고, 여러 명이면 쉼표(,)로 나눕니다.</p>
-       <div class="dlg-body">${LOCS.map(l => `<div class="mgr-row"><label for="mgr-${l.key}">${l.name}</label><input id="mgr-${l.key}" value="${esc(v[l.key] || "")}" placeholder="예: 김명언, 김윤석" autocomplete="off"></div>`).join("")}</div>
+       <p><b>검증</b>에는 현장에서 세어 확인할 사람을 적습니다. 이름과 PIN만으로 [검증] 탭을 쓸 수 있습니다.</p>
+       <div class="dlg-body">${MGR_ROWS.map(l => `<div class="mgr-row"><label for="mgr-${l.key}">${l.name}</label><input id="mgr-${l.key}" value="${esc(v[l.key] || "")}" placeholder="예: 김명언, 김윤석" autocomplete="off"></div>`).join("")}</div>
        <button class="linkbtn" data-dlg="prev">지난달 담당자 불러오기</button>`;
     okLabel = "저장";
   }
@@ -670,7 +691,7 @@ function drawDlg() {
 }
 const DLG_ERR = {
   admin: "관리자 코드가 맞지 않습니다.", noadmin: "관리자 코드가 아직 설정되지 않았습니다. 구글 시트 스크립트 속성에 ADMIN_CODE를 넣어 주세요.",
-  notmgr: "이 구역 담당자만 할 수 있습니다.", action: "저장소가 아직 새 버전이 아닙니다. 관리자에게 문의해 주세요.",
+  notmgr: "이 구역 담당자만 할 수 있습니다.", notver: "검증 담당자나 관리자만 할 수 있습니다.", action: "저장소가 아직 새 버전이 아닙니다. 관리자에게 문의해 주세요.",
   pin: "PIN이 맞지 않습니다.", nopin: "아직 내 PIN이 정해지지 않았습니다. 관리자에게 PIN을 받아 주세요.",
   wait: "여러 번 틀려서 잠시 막혔습니다. 15~30분 뒤 다시 해 주세요.", expr: "입력식이 올바르지 않습니다.",
 };
@@ -700,7 +721,7 @@ async function loadPrevMgrs() {
     if (!dlg) return;
     const m = j.mgrs || {};
     if (!Object.keys(m).length) dlg.err = `${monthLabel(prev)} 담당자가 없습니다.`;
-    else { dlg.vals = Object.fromEntries(LOCS.map(l => [l.key, (m[l.key] || []).join(", ")])); dlg.err = "" }
+    else { dlg.vals = Object.fromEntries(MGR_ROWS.map(l => [l.key, (m[l.key] || []).join(", ")])); dlg.err = "" }
   } catch { if (dlg) dlg.err = "통신이 안 됩니다." }
   if (dlg) { dlg.busy = false; drawDlg() }
 }
@@ -714,7 +735,7 @@ async function submitDlg() {
     body = { action: "admin", admin: code };
   } else if (kind === "mgrs") {
     dlg.vals = mgrInputs();
-    const mgrs = Object.fromEntries(LOCS.map(l => [l.key, [...new Set(String(dlg.vals[l.key] || "").split(/[,，]/).map(s => s.trim()).filter(Boolean))]]));
+    const mgrs = Object.fromEntries(MGR_ROWS.map(l => [l.key, [...new Set(String(dlg.vals[l.key] || "").split(/[,，]/).map(s => s.trim()).filter(Boolean))]]));
     body = { action: "setmgrs", month: S.month, mgrs, by: S.me };
   } else if (kind === "pins") {
     if (dlg.saved) { closeDlg(); return }
@@ -780,7 +801,7 @@ function drawSetup() {
 /* 담당자 명단 → [{name, locs:[구역명]}] */
 function nameList(mgrs) {
   const m = new Map();
-  LOCS.forEach(l => (mgrs[l.key] || []).forEach(n => { if (!m.has(n)) m.set(n, []); m.get(n).push(l.name) }));
+  MGR_ROWS.forEach(l => (mgrs[l.key] || []).forEach(n => { if (!m.has(n)) m.set(n, []); m.get(n).push(l.name) }));
   return [...m].map(([name, locs]) => ({ name, locs })).sort((a, b) => a.name.localeCompare(b.name, "ko"));
 }
 async function getWith(code, params) {
@@ -857,8 +878,9 @@ const LOCK_SVG = `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect 
 function renderLocBar() {
   const { byLocCount } = tallies();
   $("locBar").hidden = S.tab === "all";  // 전체 탭은 구역과 상관없이 모두 보여준다
+  const cnt = k => { if (S.tab !== "ver") return byLocCount[k] || 0; const c = verCount(active().filter(e => e.loc === k)); return `${c.done}/${c.n}` };
   $("locBar").innerHTML = LOCS.map(l =>
-    `<button class="loc${isLocked(l.key) ? " locked" : ""}" data-loc="${l.key}" aria-pressed="${S.loc === l.key}">${isLocked(l.key) ? LOCK_SVG : ""}${l.name}<small>${byLocCount[l.key] || 0}</small></button>`).join("");
+    `<button class="loc${isLocked(l.key) ? " locked" : ""}" data-loc="${l.key}" aria-pressed="${S.loc === l.key}">${isLocked(l.key) ? LOCK_SVG : ""}${l.name}<small>${cnt(l.key)}</small></button>`).join("");
 }
 function renderBanners() {
   const b = [];
@@ -879,7 +901,9 @@ function renderLockBar() {
   $("lockBar1").innerHTML = html + (zoneOn() && !lk && canWrite(S.loc) ? zoneBarHtml(S.loc) : ""); $("lockBar2").innerHTML = html;
 }
 function renderTab() {
-  for (const t of ["input", "log", "all"]) {
+  $("tab-ver").hidden = !canVerify();
+  if (S.tab === "ver" && !canVerify()) { S.tab = "input"; renderLocBar() }
+  for (const t of ["input", "log", "ver", "all"]) {
     $("tab-" + t).setAttribute("aria-selected", S.tab === t);
     $("view-" + t).hidden = S.tab !== t;
   }
@@ -887,6 +911,7 @@ function renderTab() {
   if (S.tab !== "all") renderLockBar();
   if (S.tab === "input") renderItems();
   if (S.tab === "log") renderLog();
+  if (S.tab === "ver") { if (typeof window.renderVerify === "function") window.renderVerify(); else $("verView").innerHTML = `<div class="empty">검증 화면을 불러오지 못했습니다. 앱을 닫았다가 다시 열어 주세요.</div>` }
   if (S.tab === "all") {
     $("seg-cmp").hidden = !S.admin;  // 비교(지난달·입고)는 관리자만
     if (!S.admin && S.allView === "cmp") S.allView = "items";
@@ -1044,6 +1069,7 @@ function drawLog(target, q, showDel, loc, emptyMsg) {
       <span class="what"><span class="tag">${esc(locName(e.loc))}</span> ${esc(entryLabel(e))}</span>
       <span class="how">${fmtInt(e.qty)}本<small>${esc(e.expr)}</small></span>
       <span class="who"><span>${fmtTime(e.ts)}</span><span>${esc(whoName(e.by))}</span>${e.zone ? `<span>구역 ${esc(e.zone)}</span>` : ""}${e.memo ? `<span>메모: ${esc(e.memo)}</span>` : ""}
+        ${e.del || !S.ver[e.id] ? "" : verState(e) === "redo" ? `<span class="tag edit">검증 뒤 바뀜</span>` : `<span class="tag vok">검증 ${esc(verState(e))} · ${esc(S.ver[e.id].by)}</span>`}
         ${e.pending ? `<span class="tag edit">전송 대기</span>` : ""}
         ${e.edits?.length ? `<span class="tag edit">수정 ${e.edits.length}회: ${hist}${esc(e.expr)}</span>` : ""}
         ${e.del ? `<span class="tag delt">삭제됨 · ${esc(whoName(e.delBy))}</span>` : ""}</span>
@@ -1088,12 +1114,13 @@ function renderSum() {
   const tot = per.reduce((a, p) => ({ n: a.n + p.n, qty: a.qty + p.qty, wt: a.wt + p.wt }), { n: 0, qty: 0, wt: 0 });
   const touched = new Set(act.filter(e => e.r != null).map(e => e.r)).size;
   const customs = act.filter(e => e.r == null).length;
+  const vc = k => { const c = verCount(act.filter(e => !k || e.loc === k)); return `${c.done}/${c.n}` };
   const nLocked = LOCS.filter(l => isLocked(l.key)).length;
   $("sumView").innerHTML = `
     <div class="tbl"><table>
-      <thead><tr><th>장소</th><th>담당자</th><th>입력 건</th><th>품목 수</th><th>수량(本)</th><th>중량(kg)</th><th>상태</th></tr></thead>
-      <tbody>${per.map(p => `<tr><td>${p.l.name}</td><td>${esc(mgrsOf(p.l.key).join(", ") || "-")}</td><td class="num">${p.n}</td><td class="num">${p.items}</td><td class="num">${fmtInt(p.qty)}</td><td class="num">${fmt(p.wt)}</td><td>${isLocked(p.l.key) ? `<span class="tag lk">${LOCK_SVG}잠김</span>` : `<span class="tag">입력 중</span>`}</td></tr>`).join("")}</tbody>
-      <tfoot><tr><td>계</td><td></td><td class="num">${tot.n}</td><td class="num">${touched}</td><td class="num">${fmtInt(tot.qty)}</td><td class="num">${fmt(tot.wt)}</td><td>${nLocked}/${LOCS.length} 잠김</td></tr></tfoot>
+      <thead><tr><th>장소</th><th>담당자</th><th>입력 건</th><th>품목 수</th><th>수량(本)</th><th>중량(kg)</th>${canVerify() ? "<th>검증</th>" : ""}<th>상태</th></tr></thead>
+      <tbody>${per.map(p => `<tr><td>${p.l.name}</td><td>${esc(mgrsOf(p.l.key).join(", ") || "-")}</td><td class="num">${p.n}</td><td class="num">${p.items}</td><td class="num">${fmtInt(p.qty)}</td><td class="num">${fmt(p.wt)}</td>${canVerify() ? `<td class="num">${vc(p.l.key)}</td>` : ""}<td>${isLocked(p.l.key) ? `<span class="tag lk">${LOCK_SVG}잠김</span>` : `<span class="tag">입력 중</span>`}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td>계</td><td></td><td class="num">${tot.n}</td><td class="num">${touched}</td><td class="num">${fmtInt(tot.qty)}</td><td class="num">${fmt(tot.wt)}</td>${canVerify() ? `<td class="num">${vc()}</td>` : ""}<td>${nLocked}/${LOCS.length} 잠김</td></tr></tfoot>
     </table></div>
     <div class="card">
       <h2>구역별 실사표 인쇄</h2>
@@ -1118,7 +1145,7 @@ function renderSum() {
       <h2>이 폰 설정</h2>
       <p>입력자: <b>${esc(S.me || "-")}</b>${S.admin ? " · <b>관리자 모드</b>" : ""}</p>
       <p>${S.admin ? "모든 구역에 입력·수정·삭제하고 잠금·해제할 수 있습니다."
-        : (() => { const mine = LOCS.filter(l => isMgr(l.key)).map(l => l.name); return mine.length ? `담당 구역: <b>${esc(mine.join(", "))}</b> · 담당 구역에 입력하고, 내가 넣은 기록만 수정·삭제할 수 있습니다.${S.pin ? "" : " <b>PIN이 없습니다.</b> 아래 [이름·현장 코드 바꾸기]에서 관리자에게 받은 PIN을 넣어 주세요."}` : "이번 달 담당 구역이 없습니다. 담당자 목록의 이름과 위 입력자 이름이 똑같아야 합니다." })()}</p>
+        : (() => { const mine = LOCS.filter(l => isMgr(l.key)).map(l => l.name); return !mine.length && isMgr(VER_KEY) ? "검증 담당자입니다. 위 [검증] 탭에서 현장 입력을 확인할 수 있습니다." : mine.length ? `담당 구역: <b>${esc(mine.join(", "))}</b> · 담당 구역에 입력하고, 내가 넣은 기록만 수정·삭제할 수 있습니다.${S.pin ? "" : " <b>PIN이 없습니다.</b> 아래 [이름·현장 코드 바꾸기]에서 관리자에게 받은 PIN을 넣어 주세요."}` : "이번 달 담당 구역이 없습니다. 담당자 목록의 이름과 위 입력자 이름이 똑같아야 합니다." })()}</p>
       <button class="btn ghost" id="openSetup">이름·현장 코드 바꾸기</button>
       <button class="btn ghost" id="bigBtn2">${S.big ? "글자 보통으로" : "글자 크게"}</button>
       ${S.admin ? "" : `<button class="btn ghost" id="adminBtn">관리자 모드</button>`}
@@ -1129,16 +1156,18 @@ function renderSum() {
 let sheet = null;
 function openSheet(row, opts = {}) {
   const it = row != null ? S.byRow.get(row) : null;
-  sheet = { it, custom: row == null, loc: S.loc, expr: opts.expr || "", memo: opts.memo || "", editing: opts.editing || null, zone: "",
+  // opts.ver: 검증에서 연 창 (잠긴 구역도 고치고, 저장하면 확인까지 된다)
+  sheet = { it, custom: row == null, loc: opts.loc || S.loc, expr: opts.expr || "", memo: opts.memo || "", editing: opts.editing || null, zone: opts.zone || "", ver: !!opts.ver,
     cname: opts.cname || "", clen: opts.clen || "", fresh: true };
   drawSheet();
   // 반기 실사인데 이 장소 구역을 아직 안 정했으면 구역 키패드부터 띄운다
-  if (zoneOn() && canWrite(sheet.loc) && !isLocked(sheet.loc) && !curZone(sheet.loc)) { const loc = sheet.loc; pickZone(loc, "", z => setZone(loc, z)) }
+  if (zoneOn() && !sheet.ver && canWrite(sheet.loc) && !isLocked(sheet.loc) && !curZone(sheet.loc)) { const loc = sheet.loc; pickZone(loc, "", z => setZone(loc, z)) }
 }
 /* 입력 창 안 구역 표시: 새로 넣을 때는 '지금 구역'을 글자로만 보여준다. 고칠 때만 [구역 바꾸기] */
 function zoneLineHtml() {
-  const z = sheet.editing ? sheet.zone : curZone(sheet.loc);
-  const btn = sheet.editing ? `<button data-act="zedit">구역 바꾸기</button>` : z ? "" : `<button data-act="zset">구역 정하기</button>`;
+  const own = sheet.editing || sheet.ver;
+  const z = own ? sheet.zone : curZone(sheet.loc);
+  const btn = own ? `<button data-act="zedit">구역 바꾸기</button>` : z ? "" : `<button data-act="zset">구역 정하기</button>`;
   return `<div class="zoneline${z ? "" : " empty"}"><span>구역</span><b>${z ? esc(z) : "아직 안 정함"}</b>${btn}</div>`;
 }
 function sheetState() {
@@ -1191,11 +1220,13 @@ function updateDisplay() {
   $("dres").innerHTML = resHtml();
   $("disp").classList.toggle("bad", !!sheet.expr && !num);
   $("saveBtn").disabled = !ok;
-  $("saveBtn").textContent = sheet.editing ? "수정 저장" : sheet.dup ? "또 저장" : "저장";
+  $("saveBtn").textContent = sheet.dup ? "또 저장" : saveLabel();
 }
+const saveLabel = () => sheet.ver ? (sheet.editing ? "이 수량으로 확인" : "추가하고 확인") : sheet.editing ? "수정 저장" : "저장";
 function closeSheet() { sheet = null; $("sheetRoot").innerHTML = "" }
 function prevHtml() {
   const it = sheet.it;
+  if (sheet.ver) return "";
   const prev = it ? S.entries.filter(e => e.r === it.r && !e.del).sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || ""))) : [];
   if (!prev.length) return "";
   return `<h3>이 품목에 입력된 기록 (모든 장소)</h3>${prev.map(e => `
@@ -1230,9 +1261,9 @@ function drawSheet() {
     <div class="sheet${anim}" role="dialog" aria-modal="true" aria-label="수량 입력">
       <div class="sheet-head"><div>${head}</div><button class="x" data-act="close" aria-label="닫기">✕</button></div>
       ${sheet.custom ? `<div class="custom-fields"><input id="cname" placeholder="품명·규격 (예: ONE SHEET 63.5×480×)" value="${esc(sheet.cname)}"><input id="clen" inputmode="numeric" placeholder="길이(mm)" value="${esc(sheet.clen)}"></div>` : ""}
-      <div class="locs">${LOCS.map(l => `<button class="loc${isLocked(l.key) ? " locked" : ""}" data-sloc="${l.key}" aria-pressed="${sheet.loc === l.key}">${isLocked(l.key) ? LOCK_SVG : ""}${l.name}</button>`).join("")}</div>
-      ${blockHtml(sheet.loc) || `
-      ${sheet.editing ? `<div class="editing"><span>기존 입력 수정 중 (이전 값 ${esc(sheet.editing.expr)})</span><button data-act="canceledit">새로 입력으로</button></div>` : ""}
+      ${sheet.ver ? `<div class="vsheet">${esc(locName(sheet.loc))} 검증 · ${sheet.editing ? `현장이 넣은 수량 <b>${esc(sheet.editing.expr)}${/[×+]/.test(sheet.editing.expr) ? " = " + fmtInt(sheet.editing.qty) : ""}本</b> · 실제로 센 수량을 넣으세요 (없으면 0)` : "빠진 품목 추가"}</div>` : `<div class="locs">${LOCS.map(l => `<button class="loc${isLocked(l.key) ? " locked" : ""}" data-sloc="${l.key}" aria-pressed="${sheet.loc === l.key}">${isLocked(l.key) ? LOCK_SVG : ""}${l.name}</button>`).join("")}</div>`}
+      ${(!sheet.ver && blockHtml(sheet.loc)) || `
+      ${sheet.editing && !sheet.ver ? `<div class="editing"><span>기존 입력 수정 중 (이전 값 ${esc(sheet.editing.expr)})</span><button data-act="canceledit">새로 입력으로</button></div>` : ""}
       <div class="display${sheet.expr && !num ? " bad" : ""}" id="disp">
         <div class="expr" id="dexpr">${exprHtml()}</div>
         <div class="res" id="dres">${resHtml()}</div>
@@ -1243,13 +1274,13 @@ function drawSheet() {
         ${["7", "8", "9"].map(k => `<button class="k" data-k="${k}">${k}</button>`).join("")}<button class="k fn" data-k="back" aria-label="한 글자 지우기">⌫</button>
         ${["4", "5", "6"].map(k => `<button class="k" data-k="${k}">${k}</button>`).join("")}<button class="k op" data-k="×">×</button>
         ${["1", "2", "3"].map(k => `<button class="k" data-k="${k}">${k}</button>`).join("")}<button class="k op" data-k="+">+</button>
-        <button class="k fn" data-k="clear">지움</button><button class="k" data-k="0">0</button><button class="k save" id="saveBtn" data-act="save" ${ok ? "" : "disabled"} style="grid-column: span 2">${sheet.editing ? "수정 저장" : "저장"}</button>
+        <button class="k fn" data-k="clear">지움</button><button class="k" data-k="0">0</button><button class="k save" id="saveBtn" data-act="save" ${ok ? "" : "disabled"} style="grid-column: span 2">${saveLabel()}</button>
       </div>`}
       <div class="prev" id="prevBox">${prevHtml()}</div>
     </div>`;
 }
 function press(k) {
-  if (isLocked(sheet.loc) || !canWrite(sheet.loc)) return;
+  if (!sheet.ver && (isLocked(sheet.loc) || !canWrite(sheet.loc))) return;
   let s = sheet.expr;
   if (k === "back") s = s.slice(0, -1);
   else if (k === "clear") s = "";
@@ -1259,9 +1290,12 @@ function press(k) {
   sheet.expr = s; sheet.dup = null; updateDisplay();
 }
 function saveSheet() {
-  if (isLocked(sheet.loc)) { toast("잠긴 구역에는 저장할 수 없습니다"); return }
-  if (!canWrite(sheet.loc)) { toast("이 구역 담당자만 입력할 수 있습니다"); return }
-  if (sheet.editing && !canChange(sheet.editing)) { toast("이 기록은 수정할 수 없습니다"); return }
+  if (sheet.ver) { if (!canVerify()) { toast("검증 담당자나 관리자만 할 수 있습니다"); return } }
+  else {
+    if (isLocked(sheet.loc)) { toast("잠긴 구역에는 저장할 수 없습니다"); return }
+    if (!canWrite(sheet.loc)) { toast("이 구역 담당자만 입력할 수 있습니다"); return }
+    if (sheet.editing && !canChange(sheet.editing)) { toast("이 기록은 수정할 수 없습니다"); return }
+  }
   const val = evalExpr(sheet.expr);
   if (typeof val !== "number" || isNaN(val)) return;
   // 같은 값을 방금 저장했으면 한 번 경고하고, 한 번 더 누르면 저장한다
@@ -1270,11 +1304,11 @@ function saveSheet() {
   const memo = zoneOn() ? (sheet.editing?.memo || "") : ($("memo")?.value || "").trim();
   let zone = sheet.editing?.zone || "";
   if (zoneOn()) {
-    zone = sheet.editing ? (sheet.zone || "") : curZone(sheet.loc);
+    zone = sheet.editing || sheet.ver ? (sheet.zone || "") : curZone(sheet.loc);
     if (!zone) {
       toast("구역을 먼저 정해 주세요"); updateDisplay();
       const loc = sheet.loc;
-      pickZone(loc, "", z => sheet && sheet.editing ? (sheet.zone = z, drawSheet()) : setZone(loc, z));
+      pickZone(loc, "", z => sheet && (sheet.editing || sheet.ver) ? (sheet.zone = z, drawSheet()) : setZone(loc, z));
       return;
     }
   }
@@ -1284,14 +1318,15 @@ function saveSheet() {
     if (sheet.loc !== e.loc) {
       deleteEntry(e);
       addEntry({ r: e.r, grp: e.grp, spec: e.spec, len: e.len, code: e.code, custom: e.custom, loc: sheet.loc, expr, qty: val, memo, zone });
-    } else editEntry(e, expr, val, memo, zone);
+    } else if (sheet.ver && val === e.qty && zone === (e.zone || "")) { setVer(e, true); toast("현장이 넣은 수량과 같아 [맞음]으로 확인했습니다") }  // 식이 달라도 수량이 같으면 맞음
+    else editEntry(e, expr, val, memo, zone, sheet.ver);
   } else if (sheet.custom) {
     const cname = ($("cname")?.value || "").trim(), clen = Number(($("clen")?.value || "").trim()) || null;
     if (!cname) return;
-    addEntry({ r: null, custom: { name: cname, len: clen }, loc: sheet.loc, expr, qty: val, memo, zone });
+    addEntry({ r: null, custom: { name: cname, len: clen }, loc: sheet.loc, expr, qty: val, memo, zone }, sheet.ver);
   } else {
     const it = sheet.it;
-    addEntry({ r: it.r, grp: it.grp, spec: it.spec, len: it.len, code: it.code, loc: sheet.loc, expr, qty: val, memo, zone });
+    addEntry({ r: it.r, grp: it.grp, spec: it.spec, len: it.len, code: it.code, loc: sheet.loc, expr, qty: val, memo, zone }, sheet.ver);
   }
   closeSheet();
 }
@@ -1359,8 +1394,8 @@ document.addEventListener("click", ev => {
   if (t.id === "zonePrintBtn") { printZones(); return }
   if (t.id === "zoneBtn") { const loc = S.loc; pickZone(loc, curZone(loc), z => setZone(loc, z)); return }
   if (t.id === "bigBtn" || t.id === "bigBtn2") { S.big = !S.big; store.set("rm-big", S.big); applyBig(); if (S.tab === "all") renderTab(); toast(S.big ? "글자를 크게 했습니다" : "글자를 보통으로 했습니다"); return }
-  if (t.dataset.loc) { S.loc = t.dataset.loc; store.set("rm-loc", S.loc); renderLocBar(); renderTab(); return }
-  if (t.classList.contains("tab")) { S.tab = t.id.slice(4); renderLocBar(); renderTab(); return }
+  if (t.dataset.loc) { S.vz = null; S.loc = t.dataset.loc; store.set("rm-loc", S.loc); renderLocBar(); renderTab(); return }
+  if (t.classList.contains("tab")) { S.vz = null; S.tab = t.id.slice(4); renderLocBar(); renderTab(); return }
   if (t.id.startsWith("seg-")) { S.allView = t.id.slice(4); renderTab(); if (S.allView === "cmp") loadInb(); return }
   if (t.id === "af-done" || t.id === "af-all") {
     S.allFilt = t.id.slice(3); ["done", "all"].forEach(f => $("af-" + f).setAttribute("aria-pressed", S.allFilt === f)); renderAllItems(); return
@@ -1473,6 +1508,7 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
   S.server = store.get("rm-cache-" + S.month, []);
   S.locks = store.get("rm-locks-" + S.month, {});
   S.mgrs = store.get("rm-mgrs-" + S.month, {});
+  S.vers = store.get("rm-vers-" + S.month, {}); S.verOk = store.get("rm-verok", false);
   merge(); renderAll();
   setPrev(addMonth(S.month, -1), store.get("rm-cache-" + addMonth(S.month, -1), null));
   if (!S.me || !S.code) openSetup();

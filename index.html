@@ -26,6 +26,7 @@
   <div class="tabs" role="tablist">
     <button class="tab" role="tab" id="tab-input" aria-selected="true">입력</button>
     <button class="tab" role="tab" id="tab-log" aria-selected="false">입력 내역</button>
+    <button class="tab" role="tab" id="tab-ver" aria-selected="false" hidden>검증</button>
     <button class="tab" role="tab" id="tab-all" aria-selected="false">전체</button>
   </div>
 </header>
@@ -54,6 +55,8 @@
     <div class="filters"><button class="chip" id="showDel" aria-pressed="false">삭제한 기록도 보기</button></div>
     <div class="log" id="logList"></div>
   </section>
+  <!-- 검증: 관리자·검증 담당자가 현장에서 세어 보고 확인 (verify.js) -->
+  <section id="view-ver" hidden><div id="verView"></div></section>
   <!-- 전체: 구역과 상관없이 모든 입력을 본다 (보기 전용) -->
   <section id="view-all" hidden>
     <div class="seg" role="group" aria-label="전체 보기">
@@ -130,6 +133,7 @@
 </div>
 <script src="config.js"></script>
 <script src="print.js"></script>
+<script src="verify.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
