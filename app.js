@@ -125,12 +125,6 @@ function specHtml(it) {
 }
 /* 품목코드·단위중량·집계표 행: 관리자 모드에서만 보여준다 (담당자 화면은 품목명·길이만) */
 const itemMeta = it => `${esc(it.code || "코드 없음")} · ${it.uw ?? "-"} kg/m · 행 ${it.r}`;
-/* 글자 크게 (이 폰에만 기억) */
-function applyBig() {
-  document.documentElement.classList.toggle("big", !!S.big);
-  const b = document.getElementById("bigBtn");
-  if (b) { b.setAttribute("aria-pressed", String(!!S.big)); b.setAttribute("aria-label", S.big ? "글자 보통으로" : "글자 크게") }
-}
 
 /* ---------- 품목 목록·조사월 ---------- */
 /* 월 목록: 품목 목록(집계표)이 있는 달부터 다음 달까지. 그달 품목 목록이 없으면 가장 가까운 이전 달 목록을 쓴다 */
@@ -1171,7 +1165,6 @@ function renderSum() {
       <p>${S.admin ? "모든 구역에 입력·수정·삭제하고 잠금·해제할 수 있습니다."
         : (() => { const mine = LOCS.filter(l => isMgr(l.key)).map(l => l.name); return !mine.length && isMgr(VER_KEY) ? "검증 담당자입니다. 위 [검증] 탭에서 현장 입력을 확인할 수 있습니다." : mine.length ? `담당 구역: <b>${esc(mine.join(", "))}</b> · 담당 구역에 입력하고, 내가 넣은 기록만 수정·삭제할 수 있습니다.${S.pin ? "" : " <b>PIN이 없습니다.</b> 아래 [이름·현장 코드 바꾸기]에서 관리자에게 받은 PIN을 넣어 주세요."}` : "이번 달 담당 구역이 없습니다. 담당자 목록의 이름과 위 입력자 이름이 똑같아야 합니다." })()}</p>
       <button class="btn ghost" id="openSetup">이름·현장 코드 바꾸기</button>
-      <button class="btn ghost" id="bigBtn2">${S.big ? "글자 보통으로" : "글자 크게"}</button>
       ${S.admin ? "" : `<button class="btn ghost" id="adminBtn">관리자 모드</button>`}
     </div>`;
 }
@@ -1270,6 +1263,13 @@ function blockHtml(loc) {
     : `<b>${name}</b>은(는) 아직 담당자가 정해지지 않았습니다. 관리자에게 담당자 지정을 요청해 주세요.`}</span></div>`;
 }
 /* 다른 사람이 같은 품목을 입력하면 아래 기록 목록만 새로 고친다 */
+/* 입력 창 위 장소 버튼: 관리자는 모든 장소, 담당자는 넣을 수 있는 장소만 (2026-12-17).
+ * 담당자가 남의 장소를 잘못 누르면 키패드가 사라지고 "○○만 입력" 안내만 나와 헷갈렸다. 고를 게 하나뿐이면 줄을 안 보인다 */
+function sheetLocsHtml() {
+  const ls = S.admin ? LOCS : LOCS.filter(l => l.key === sheet.loc || (canWrite(l.key) && !isLocked(l.key)));
+  if (ls.length < 2) return "";
+  return `<div class="locs">${ls.map(l => `<button class="loc${isLocked(l.key) ? " locked" : ""}" data-sloc="${l.key}" aria-pressed="${sheet.loc === l.key}">${isLocked(l.key) ? LOCK_SVG : ""}${l.name}</button>`).join("")}</div>`;
+}
 function drawPrev() { const el = $("prevBox"); if (el) el.innerHTML = prevHtml() }
 function drawSheet() {
   if (!sheet) return;
@@ -1285,7 +1285,7 @@ function drawSheet() {
     <div class="sheet${anim}" role="dialog" aria-modal="true" aria-label="수량 입력">
       <div class="sheet-head"><div>${head}</div><button class="x" data-act="close" aria-label="닫기">✕</button></div>
       ${sheet.custom ? `<div class="custom-fields"><input id="cname" placeholder="품명·규격 (예: ONE SHEET 63.5×480×)" value="${esc(sheet.cname)}"><input id="clen" inputmode="numeric" placeholder="길이(mm)" value="${esc(sheet.clen)}"></div>` : ""}
-      ${sheet.ver ? `<div class="vsheet">${esc(locName(sheet.loc))} 검증 · ${sheet.editing ? `현장이 넣은 수량 <b>${esc(sheet.editing.expr)}${/[×+]/.test(sheet.editing.expr) ? " = " + fmtInt(sheet.editing.qty) : ""}本</b> · 실제로 센 수량을 넣으세요 (없으면 0)` : "빠진 품목 추가"}</div>` : `<div class="locs">${LOCS.map(l => `<button class="loc${isLocked(l.key) ? " locked" : ""}" data-sloc="${l.key}" aria-pressed="${sheet.loc === l.key}">${isLocked(l.key) ? LOCK_SVG : ""}${l.name}</button>`).join("")}</div>`}
+      ${sheet.ver ? `<div class="vsheet">${esc(locName(sheet.loc))} 검증 · ${sheet.editing ? `현장이 넣은 수량 <b>${esc(sheet.editing.expr)}${/[×+]/.test(sheet.editing.expr) ? " = " + fmtInt(sheet.editing.qty) : ""}本</b> · 실제로 센 수량을 넣으세요 (없으면 0)` : "빠진 품목 추가"}</div>` : sheetLocsHtml()}
       ${(!sheet.ver && blockHtml(sheet.loc)) || `
       ${sheet.editing && !sheet.ver ? `<div class="editing"><span>기존 입력 수정 중 (이전 값 ${esc(sheet.editing.expr)})</span><button data-act="canceledit">새로 입력으로</button></div>` : ""}
       <div class="display${sheet.expr && !num ? " bad" : ""}" id="disp">
@@ -1423,7 +1423,6 @@ document.addEventListener("click", ev => {
   if (t.dataset.gopt !== undefined) { S.grp = t.dataset.gopt; closeGrp(); setGrpBtn(); renderItems(); window.scrollTo({ top: 0 }); return }
   if (t.id === "zonePrintBtn") { printZones(); return }
   if (t.id === "zoneBtn") { const loc = S.loc; pickZone(loc, curZone(loc), z => setZone(loc, z)); return }
-  if (t.id === "bigBtn" || t.id === "bigBtn2") { S.big = !S.big; store.set("rm-big", S.big); applyBig(); if (S.tab === "all") renderTab(); toast(S.big ? "글자를 크게 했습니다" : "글자를 보통으로 했습니다"); return }
   if (t.dataset.loc) { S.vz = null; S.loc = t.dataset.loc; store.set("rm-loc", S.loc); renderLocBar(); renderTab(); return }
   if (t.classList.contains("tab")) {
     if (S.tab === "ver") { const k = store.get("rm-loc", S.loc); if (LOCS.some(l => l.key === k)) S.loc = k }  // 검증 탭에서 나오면 고른 장소로 돌아간다
@@ -1533,7 +1532,8 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
   S.loc = store.get("rm-loc", "I");
   if (!LOCS.some(l => l.key === S.loc)) S.loc = "I";
   S.me = store.get("rm-name", ""); S.code = store.get("rm-code", ""); S.admin = store.get("rm-admin", ""); S.pin = store.get("rm-pin", "");
-  S.big = store.get("rm-big", false); applyBig();
+  // 글자 크게(가+)는 잘 안 써서 없앴다 (사용자 요청 2026-12-17). 켜 두었던 폰도 원래 크기로 돌린다
+  if (localStorage.getItem("rm-big") != null) localStorage.removeItem("rm-big");
   setHide(store.get("rm-hide", {}));
   $("lloc").insertAdjacentHTML("beforeend", LOCS.map(l => `<option value="${l.key}">${l.name}</option>`).join(""));
   $("cloc").insertAdjacentHTML("beforeend", LOCS.map(l => `<option value="${l.key}">${l.name}</option>`).join(""));

@@ -49,6 +49,10 @@ header { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; backg
 .loc { flex: none; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 13px; font-size: 14px; font-weight: 500 }
 .loc[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg) }
 .loc small { font-family: var(--font-num); font-size: 11.5px; opacity: .75; margin-left: 4px }
+/* 위쪽 장소 버튼은 좁은 폰에서도 한 줄에 다 보이게 (2026-12-17, 360px 폰에서 스카이가 잘려 안 보였다) */
+#locBar .loc { flex: 1 1 auto; min-width: 0; padding: 6px 4px; font-size: 13.5px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center }
+#locBar .loc small { font-size: 10.5px; margin-left: 2px }
+#locBar .loc .ico { flex: none }
 .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-top: 1px solid var(--line) }
 .tab { background: none; border: 0; padding: 9px 0; font-size: 14px; color: var(--muted); border-bottom: 2px solid transparent }
 .tab[aria-selected="true"] { color: var(--fg); font-weight: 700; border-bottom-color: var(--accent) }
