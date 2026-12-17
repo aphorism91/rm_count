@@ -143,7 +143,16 @@ tfoot td { font-weight: 700 }
 .prev { margin-top: 14px }
 .prev h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 500 }
 /* 이 품목 기록: 키패드 위, 평소엔 한 줄(건수·합계 + 최근 1건). 높이가 늘 같아 키패드가 같은 자리에 온다 */
-#prevBox { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px 0; background: var(--bg); min-height: 70px }
+/* 키 낮은 폰(640px)·관리자 창에서도 키패드가 잘리지 않게: 창은 세로 줄, 키패드 등은 그대로 두고 기록 칸만 줄어들며 그 안에서 스크롤 (2026-12-17) */
+#sheetEl { display: flex; flex-direction: column; max-height: calc(100% - 12px - env(safe-area-inset-top, 0px)) }
+#sheetEl > * { flex: none }
+#sheetEl > #prevBox { flex: 0 1 auto; min-height: 34px; display: flex; flex-direction: column; overflow: hidden }
+#prevBox .plist { min-height: 0; overflow-y: auto; overscroll-behavior: contain }
+#sheetEl .locs { display: flex; gap: 4px; flex-wrap: nowrap }
+#sheetEl .locs .loc { flex: 1 1 auto; min-width: 0; padding: 6px 4px; font-size: 13.5px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center }
+#prevBox { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px 0; background: var(--bg) }
+#prevBox .ph3, #prevBox .pempty, #prevBox .prow { flex: none }
+#prevBox .pempty, #prevBox:not(.open) .prow { min-height: 36px }
 #prevBox .ph3 { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); min-height: 26px; white-space: nowrap; overflow: hidden }
 #prevBox .ph3 b { color: var(--fg); font-weight: 700 }
 #prevBox .ph3 span { overflow: hidden; text-overflow: ellipsis }
