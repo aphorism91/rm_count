@@ -668,7 +668,10 @@ function sumOf(list) {
 /* 입력마다 구역(TAG NO.)을 받는다 → 엑셀의 장소별 TAG NO. 칸 */
 function editEntry(e, expr, qty, memo, zone, ver) {
   enqueue({ op: "edit", id: e.id, expr, qty, memo, zone, by: S.me, at: new Date().toISOString(), ...(ver ? { ver: true, from: S.ver[e.id]?.st === "고침" && S.ver[e.id].expr === e.expr ? S.ver[e.id].from : e.expr } : {}) });
-  toast(ver ? `고쳤습니다: ${fmtInt(e.qty)} → ${fmtInt(qty)}本 (현장이 넣은 값은 남습니다)` : "수정했습니다 (이전 값은 내역에 남습니다)");
+  const zMoved = qty === e.qty && (zone || "") !== (e.zone || "");
+  toast(!ver ? "수정했습니다 (이전 값은 내역에 남습니다)"
+    : zMoved ? `구역을 옮겼습니다: ${e.zone || "없음"} → ${zone || "없음"} (현장이 넣은 값은 남습니다)`
+    : `고쳤습니다: ${fmtInt(e.qty)} → ${fmtInt(qty)}本 (현장이 넣은 값은 남습니다)`);
 }
 function deleteEntry(e) {
   enqueue({ op: "del", id: e.id, by: S.me, at: new Date().toISOString() });

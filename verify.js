@@ -21,13 +21,15 @@
     const ok = st && st !== "redo";
     const wt = it ? weightOf(it, e.qty) : 0;
     const head = it ? `<div class="g">${esc(grpLabel(it.grp))}</div><div class="s">${specHtml(it)}</div>` : `<div class="s">${esc(entryLabel(e))}</div>`;
-    const fixed = st === "고침" ? ` · 현장 ${esc(v.from || "")} → ${esc(v.expr)}` : "";
+    // 결과 문구 (2026-12-18): 수량을 고쳤는지, 구역만 옮겼는지 나눠 보여준다 (서버는 둘 다 '고침'으로 남긴다)
+    const zoneOnly = st === "고침" && v && (v.from || "") === v.expr;
+    const done = !ok ? "" : st === "맞음" ? "✓ 맞음" : st === "추가" ? "✓ 빠진 것 추가" : zoneOnly ? `✓ 구역 옮김 → ${esc(v.zone || "없음")}` : `✓ 수량 고침 ${esc(v.from || "")} → ${esc(v.expr)}`;
     return `<div class="vcard${ok ? " ok" : st === "redo" ? " redo" : ""}">
       ${head}
       <div class="q"><span class="ex">${esc(e.expr)}</span><span class="t">${fmtInt(e.qty)}<small>本${wt ? ` · ${fmt(wt)} kg` : ""}</small></span></div>
-      <div class="i">${esc(whoName(e.by))} ${fmtTime(e.ts)}${e.memo ? ` · 메모: ${esc(e.memo)}` : ""}${st === "redo" ? ` · <b>확인한 뒤 바뀌었습니다 (확인한 값 ${esc(v.expr)}${(v.zone || "") !== (e.zone || "") ? `, ${esc(zn(v.zone))}` : ""})</b>` : ""}</div>
-      ${ok ? `<div class="vdone"><span>✓ ${esc(st)}${fixed} · ${esc(v.by)}</span><button data-v="undo" data-id="${esc(e.id)}">확인 취소</button></div>`
-        : `<div class="vacts"><button class="yes" data-v="ok" data-id="${esc(e.id)}">맞음</button><button data-v="fix" data-id="${esc(e.id)}">수량 고침</button></div>`}
+      <div class="i">${esc(zn(e.zone))} · ${esc(whoName(e.by))} ${fmtTime(e.ts)}${e.memo ? ` · 메모: ${esc(e.memo)}` : ""}${st === "redo" ? ` · <b>확인한 뒤 바뀌었습니다 (확인한 값 ${esc(v.expr)}${(v.zone || "") !== (e.zone || "") ? `, ${esc(zn(v.zone))}` : ""})</b>` : ""}</div>
+      ${ok ? `<div class="vdone"><span>${done} · ${esc(v.by)}</span><button data-v="undo" data-id="${esc(e.id)}">되돌리기</button></div>`
+        : `<div class="vacts"><button class="yes" data-v="ok" data-id="${esc(e.id)}">✓ 맞음</button><button data-v="fix" data-id="${esc(e.id)}">수량 다름</button><button data-v="zfix" data-id="${esc(e.id)}">구역 다름</button></div>`}
     </div>`;
   }
 
@@ -74,7 +76,7 @@
         return `<button class="vz${z ? "" : " none"}${re ? " redo" : r ? "" : " done"}" data-v="zone" data-z="${esc(z)}"><b>${z ? esc(z) : "구역 없음"}</b><small>${re ? "다시 확인" : r ? `${list.length - r}/${list.length}건` : `✓ ${list.length}건`}</small></button>` }).join("")}</div>`
       + (shown.length ? "" : `<div class="empty">${gs.length ? "안 센 구역이 없습니다." : "아직 입력이 없습니다."}</div>`)
       + (fixes.length ? `<div class="vsec">검증에서 고치거나 추가한 것 ${fixes.length}건</div><div class="card">${fixes.map(e => { const v = S.ver[e.id];
-        return `<div class="vfix"><span>${esc(entryLabel(e))}<small>${esc(zn(e.zone))} · 입력 ${esc(whoName(v.st === "추가" ? "없음" : e.by))} · 확인 ${esc(v.by)}</small></span><span>${v.st === "추가" ? "추가 " : `${esc(v.from || "")} → `}${exprQty(e.expr, e.qty)}</span></div>` }).join("")}</div>` : "")
+        return `<div class="vfix"><span>${esc(entryLabel(e))}<small>${esc(zn(e.zone))} · 입력 ${esc(whoName(v.st === "추가" ? "없음" : e.by))} · 확인 ${esc(v.by)}</small></span><span>${v.st === "추가" ? `추가 ${exprQty(e.expr, e.qty)}` : (v.from || "") === v.expr ? `구역 → ${esc(v.zone || "없음")}` : `${esc(v.from || "")} → ${exprQty(e.expr, e.qty)}`}</span></div>` }).join("")}</div>` : "")
       + addBtn;
   };
 
@@ -110,6 +112,15 @@
     if (act === "ok" && e) { setVer(e, true); return }
     if (act === "undo" && e) { setVer(e, false); return }
     if (act === "fix" && e) { openSheet(e.r, { editing: e, ver: true, loc: e.loc, zone: e.zone || "", memo: e.memo || "", cname: e.custom?.name || "", clen: e.custom?.len || "" }); return }
+    if (act === "zfix" && e) {
+      // 수량은 맞는데 자재에 붙은 구역 번호가 다를 때: 구역만 바꾸고 확인 처리 (현장이 넣은 구역은 수정이력에 남는다)
+      if (!canVerify()) { toast("검증 담당자나 관리자만 할 수 있습니다"); return }
+      window.openZonePad({ title: "실제 구역 번호", place: `${locName(e.loc)} · ${entryLabel(e)}`, current: e.zone || "", recent: recentZones(e.loc), onOk: z => {
+        if (z === (e.zone || "")) { setVer(e, true); toast("구역이 같아 [맞음]으로 확인했습니다"); return }
+        editEntry(e, e.expr, e.qty, e.memo || "", z, true);
+      } });
+      return;
+    }
     if (act === "add") { openPick(S.vz); return }
     if (act === "pclose") { closePick(); return }
     if (act === "pick") { const r = t.dataset.r === "" ? null : Number(t.dataset.r); closePick(); openSheet(r, { ver: true, loc: S.loc, zone: pz }); return }

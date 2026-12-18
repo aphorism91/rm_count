@@ -410,7 +410,7 @@ html.big body { zoom: 1.2 }
 .vcard .q small { font-size: 12px; font-weight: 400; color: var(--muted) }
 .vcard .i { font-size: 12px; color: var(--muted); margin-top: 2px }
 .vcard .i b { color: var(--warn) }
-.vacts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 9px }
+.vacts { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 8px; margin-top: 9px }
 .vacts button { border-radius: 8px; min-height: 46px; font-size: 16px; font-weight: 700; border: 1px solid var(--line); background: var(--surface); color: var(--fg) }
 .vacts .yes { background: var(--ok); border-color: var(--ok); color: var(--surface) }
 .vcard.ok { background: var(--ok-soft); border-color: var(--ok) }
