@@ -1123,7 +1123,8 @@ function renderItems() {
     return true;
   });
   const hideNote = nHidden ? `<div class="hidenote">${esc(locName(S.loc))}에 없는 품목 ${nHidden}개는 목록에서 숨겼습니다. 검색하면 나옵니다.</div>` : "";
-  if (!rows.length) { $("itemList").innerHTML = hideNote + `<div class="empty">조건에 맞는 품목이 없습니다.<br>목록에 없는 품목이면 아래 [목록에 없는 품목 입력]을 쓰세요.</div>`; return }
+  const custHtml = customListHtml(words);
+  if (!rows.length) { $("itemList").innerHTML = hideNote + (custHtml || `<div class="empty">조건에 맞는 품목이 없습니다.<br>목록에 없는 품목이면 아래 [목록에 없는 품목 입력]을 쓰세요.</div>`); return }
   const grpCount = {}, grpDone = {};
   for (const it of rows) {
     grpCount[it.grp] = (grpCount[it.grp] || 0) + 1;
@@ -1149,7 +1150,26 @@ function renderItems() {
       <span class="meta">${hidTag}${pvTag}${S.admin ? itemMeta(it) : ""}</span>
     </button>`;
   }
-  $("itemList").innerHTML = html + `</div></section>`;
+  $("itemList").innerHTML = html + `</div></section>` + custHtml;
+}
+/* 이 장소에 [목록에 없는 품목 입력]으로 넣은 품목 (2026-12-18): 목록 맨 아래에 이름·길이별 한 줄. 누르면 고치기·지우기 */
+const custKey = (name, len) => `${String(name || "").trim()}|${Number(len) || ""}`;
+function customListHtml(words) {
+  if (S.grp || S.filt === "todo") return "";
+  const g = new Map();
+  for (const e of active()) {
+    if (e.r != null || !e.custom || e.loc !== S.loc) continue;
+    if (words.length && !words.every(w => entryLabel(e).toLowerCase().replace(/×/g, "x").includes(w))) continue;
+    const k = custKey(e.custom.name, e.custom.len);
+    if (!g.has(k)) g.set(k, { name: e.custom.name, len: e.custom.len, qty: 0, n: 0 });
+    const x = g.get(k); x.qty += e.qty; x.n++;
+  }
+  if (!g.size) return "";
+  S.custList = [...g.values()];
+  return `<section><div class="grp"><span>목록에 없는 품목</span><small>${g.size}</small></div><div class="list">${S.custList.map((x, i) => `
+    <button class="item done" data-cust="${i}"><span class="spec">${esc(x.name)}${x.len ? `<small class="len">×${x.len}</small>` : ""}</span>
+      <span class="qty">${fmtInt(x.qty)}<small>${esc(locName(S.loc))}${x.n > 1 ? ` · ${x.n}건` : ""}</small></span>
+      <span class="meta"><span class="pvtag">추가 품목 · 엑셀 '추가품목(모바일)' 시트</span></span></button>`).join("")}</div></section>`;
 }
 function fmtTime(ts) {
   const t = new Date(ts);
@@ -1273,11 +1293,12 @@ function openSheet(row, opts = {}) {
   // 반기 실사인데 이 장소 구역을 아직 안 정했으면 구역 키패드부터 띄운다
   if (zoneOn() && !sheet.ver && canWrite(sheet.loc) && !isLocked(sheet.loc) && !curZone(sheet.loc)) { const loc = sheet.loc; pickZone(loc, "", z => setZone(loc, z)) }
 }
-/* 입력 창 안 구역 표시: 새로 넣을 때는 '지금 구역'을 글자로만 보여준다. 고칠 때만 [구역 바꾸기] */
+/* 입력 창 안 구역 표시. 고칠 때는 그 기록의 구역만 바꾸고,
+ * 새로 넣을 때 [구역 바꾸기]를 누르면 이 장소의 '지금 구역'이 바뀐다 (2026-12-18: 창을 닫고 위에서 바꿀 필요 없게) */
 function zoneLineHtml() {
   const own = sheet.editing || sheet.ver;
   const z = own ? sheet.zone : curZone(sheet.loc);
-  const btn = own ? `<button data-act="zedit">구역 바꾸기</button>` : z ? "" : `<button data-act="zset">구역 정하기</button>`;
+  const btn = own ? `<button data-act="zedit">구역 바꾸기</button>` : `<button data-act="zset">${z ? "구역 바꾸기" : "구역 정하기"}</button>`;
   return `<div class="zoneline${z ? "" : " empty"}"><span>구역</span><b>${z ? esc(z) : "아직 안 정함"}</b>${btn}</div>`;
 }
 function sheetState() {
@@ -1398,9 +1419,13 @@ document.addEventListener("pointermove", ev => {
  * 기록이 있든 없든 칸 높이가 같아서 키패드가 품목마다 같은 자리에 온다. [전체 보기]를 누르면 펼쳐지고 창이 위로만 커진다 */
 function prevHtml() {
   const it = sheet.it;
-  if (sheet.ver || sheet.custom) return "";
+  if (sheet.ver) return "";
+  // 목록에 없는 품목은 같은 이름·길이로 넣은 기록을 보여준다 (2026-12-18: 지우거나 고칠 길이 없었다)
+  const ck = sheet.custom ? custKey(sheet.cname, sheet.clen) : null;
+  if (sheet.custom && !String(sheet.cname || "").trim()) return "";
+  const same = e => sheet.custom ? e.r == null && e.custom && custKey(e.custom.name, e.custom.len) === ck : e.r === it.r;
   // 지금 넣는 장소의 기록만 (2026-12-17 사용자 요청: 다른 장소 기록은 고칠 수도 없고 헷갈린다)
-  const prev = it ? S.entries.filter(e => e.r === it.r && !e.del && e.loc === sheet.loc).sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || ""))) : [];
+  const prev = S.entries.filter(e => same(e) && !e.del && e.loc === sheet.loc).sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
   const ln = esc(locName(sheet.loc));
   if (!prev.length) return `<div class="ph3"><b>${ln} 이 품목 기록 없음</b></div><div class="pempty">${ln}에 처음 입력하는 품목입니다</div>`;
   const tot = prev.reduce((s, e) => s + e.qty, 0);
@@ -1445,7 +1470,7 @@ function drawSheet() {
     <div class="sheet${anim}" id="sheetEl" role="dialog" aria-modal="true" aria-label="수량 입력">
       <div class="grab" aria-hidden="true"></div>
       <div class="sheet-head"><div>${head}</div><button class="x" data-act="close" aria-label="닫기">✕</button></div>
-      ${sheet.custom ? `<div class="custom-fields"><input id="cname" placeholder="품명·규격 (예: ONE SHEET 63.5×480×)" value="${esc(sheet.cname)}"><input id="clen" inputmode="numeric" placeholder="길이(mm)" value="${esc(sheet.clen)}"></div>` : ""}
+      ${sheet.custom ? `<div class="custom-fields"><input id="cname" placeholder="품명·규격 (예: ONE SHEET 63.5×480×)" value="${esc(sheet.cname)}"${sheet.editing ? " readonly" : ""}><input id="clen" inputmode="numeric" placeholder="길이(mm)" value="${esc(sheet.clen)}"${sheet.editing ? " readonly" : ""}></div>` : ""}
       ${sheet.ver ? `<div class="vsheet">${esc(locName(sheet.loc))} 검증 · ${sheet.editing ? `현장이 넣은 수량 <b>${esc(sheet.editing.expr)}${/[×+]/.test(sheet.editing.expr) ? " = " + fmtInt(sheet.editing.qty) : ""}本</b> · 실제로 센 수량을 넣으세요 (없으면 0)` : "빠진 품목 추가"}</div>` : sheetLocsHtml()}
       ${(!sheet.ver && blockHtml(sheet.loc)) || `
       ${sheet.editing && !sheet.ver ? `<div class="editing"><span>기존 입력 수정 중 (이전 값 ${esc(sheet.editing.expr)})</span><button data-act="canceledit">새로 입력으로</button></div>` : ""}
@@ -1623,6 +1648,7 @@ document.addEventListener("click", ev => {
   if (t.id === "openSetup") { openSetup(); return }
   if (t.id === "addCustom") { openSheet(null); return }
   if (t.dataset.row) { openSheet(Number(t.dataset.row)); return }
+  if (t.dataset.cust) { const x = (S.custList || [])[Number(t.dataset.cust)]; if (x) openSheet(null, { cname: x.name, clen: x.len ? String(x.len) : "" }); return }
   if (!sheet) return;
   if (t.dataset.act === "close") { tryClose(); return }
   if (t.dataset.act === "keepon") { hideAsk(); return }
@@ -1633,7 +1659,7 @@ document.addEventListener("click", ev => {
   if (t.dataset.act === "save") { keepFields(); t.disabled = true; saveSheet(); return }
   if (t.dataset.act === "canceledit") { sheet.editing = null; sheet.expr = ""; drawSheet(); return }
   if (t.dataset.act === "zedit") { keepFields(); pickZone(sheet.loc, sheet.zone, z => { if (sheet) { sheet.zone = z; drawSheet() } }); return }
-  if (t.dataset.act === "zset") { keepFields(); const loc = sheet.loc; pickZone(loc, "", z => setZone(loc, z)); return }
+  if (t.dataset.act === "zset") { keepFields(); const loc = sheet.loc; pickZone(loc, curZone(loc), z => setZone(loc, z)); return }
   if (t.dataset.edit) { const e = S.entries.find(x => x.id === t.dataset.edit); if (e && canChange(e)) { keepFields(); sheet.editing = e; sheet.expr = e.expr; sheet.memo = e.memo || ""; sheet.zone = e.zone || ""; sheet.loc = e.loc; drawSheet() } return }
   if (t.dataset.del) { keepFields(); sheet.confirmDel = t.dataset.del; drawPrev(); return }
   if (t.dataset.delok) { const e = S.entries.find(x => x.id === t.dataset.delok); sheet.confirmDel = null; if (e && canChange(e)) deleteEntry(e); drawPrev(); return }
@@ -1651,7 +1677,7 @@ document.addEventListener("input", ev => {
   if (ev.target.id === "iq") { S.iq = ev.target.value; renderAllItems() }
   if (ev.target.id === "cq") { S.cq = ev.target.value; renderCmp() }
   if (ev.target.id === "visq" && vis) { vis.q = ev.target.value; drawVisList() }
-  if (ev.target.id === "cname" && sheet) { sheet.cname = ev.target.value; sheet.dup = null; updateDisplay() }
+  if ((ev.target.id === "cname" || ev.target.id === "clen") && sheet) { sheet[ev.target.id] = ev.target.value; sheet.dup = null; updateDisplay(); drawPrev() }
 });
 document.addEventListener("change", ev => {
   if (ev.target.dataset?.viskey && vis) {

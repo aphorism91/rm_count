@@ -155,17 +155,28 @@
       const c = head[headKey(opts.locName(k))];
       cols[k] = c ? { col: c, tag: headKey(v(4, c + 2)).startsWith("TAGNO") ? c + 2 : null } : null;
     }
-    // 행 찾기: 규격(C)·길이(D)
-    const byKey = new Map();
+    // 행 찾기: 원래 행의 규격(C)·길이(D)가 그대로면 그 행. 행이 밀렸으면 같은 규격·길이 행을 찾는다.
+    // 같은 규격·길이가 여러 줄이면(예: HALF·ONE SHEET 63.5×100× 4820) 품목코드(5행 머리글 '품목코드' 칸), 그다음 품목군(B열)으로 가린다.
+    // 그래도 하나로 안 정해지면 넣지 않고 '행을 못 찾음'으로 알린다 (엉뚱한 줄에 넣지 않게, 2026-12-18)
+    const h5 = rows[5] || {}; let codeCol = 0;
+    for (const c of Object.keys(h5).map(Number)) if (headKey(h5[c].v) === "품목코드") { codeCol = c; break }
+    const byKey = new Map(); let grp = "";
     for (const r of rowNums.filter(r => r >= 6).sort((a, b) => a - b)) {
+      if (norm(v(r, 2))) grp = norm(v(r, 2));
       const len = v(r, 4); if (len === null || len === "") continue;
-      const k = norm(v(r, 3)) + "|" + len; if (!byKey.has(k)) byKey.set(k, r);
+      const k = norm(v(r, 3)) + "|" + len;
+      if (!byKey.has(k)) byKey.set(k, []);
+      byKey.get(k).push({ r, grp, code: codeCol ? norm(v(r, codeCol)) : "" });
     }
+    const pick = (list, ok) => { const f = list.filter(ok); return f.length ? f : list };
     const findRow = e => {
       if (e.r == null) return null;
       if (e.spec == null) return e.r;
       if (norm(v(e.r, 3)) === norm(e.spec) && v(e.r, 4) === e.len) return e.r;
-      return byKey.get(norm(e.spec) + "|" + e.len) ?? null;
+      let list = byKey.get(norm(e.spec) + "|" + e.len) || [];
+      if (list.length > 1 && norm(e.code)) list = pick(list, x => x.code === norm(e.code));
+      if (list.length > 1 && norm(e.grp)) list = pick(list, x => x.grp === norm(e.grp));
+      return list.length === 1 ? list[0].r : null;
     };
     const cells = new Map(), unmatched = [], customs = [], noCol = [];
     for (const e of live) {
