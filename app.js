@@ -154,13 +154,11 @@ function monthOptions() {
   while (m <= end) { out.push(m); m = addMonth(m, 1) }
   return out.reverse();
 }
-function defaultMonth(opts) {
-  const now = new Date();
-  const guess = now.getDate() >= 20 ? ym(now) : addMonth(ym(now), -1);  // 월말 실사는 다음 달 초까지 이어진다
-  const saved = store.get("rm-month", null);
-  if (saved && opts.includes(saved)) return saved;
-  return opts.includes(guess) ? guess : opts[opts.length - 1];
-}
+/* 이번 실사 달: 월말 실사는 다음 달 초까지 이어지므로 20일 전이면 지난달 */
+const nowMonth = () => { const now = new Date(); return now.getDate() >= 20 ? ym(now) : addMonth(ym(now), -1) };
+/* 앱은 늘 이번 실사 달로 연다 (2026-12-28). 예전엔 마지막에 고른 달을 기억해서, 지난달을 봤던 폰이 지난달에 저장할 수 있었다 */
+function defaultMonth(opts) { const g = nowMonth(); return opts.includes(g) ? g : opts[opts.length - 1] }
+const offMonth = () => !!S.month && S.month !== nowMonth();
 function catalogFor(m) {
   const sorted = [...S.catalogs].sort((a, b) => a.month.localeCompare(b.month));
   return [...sorted].reverse().find(c => c.month <= m) || sorted[0];
@@ -169,7 +167,7 @@ async function loadCatalogs() {
   S.catalogs = (await (await fetch("catalogs.json", { cache: "no-cache" })).json()).catalogs;
   const opts = monthOptions();
   $("monthSel").innerHTML = opts.map(m => `<option value="${m}">${monthLabel(m)}</option>`).join("");
-  S.month = defaultMonth(opts);
+  S.month = defaultMonth(opts); store.set("rm-month", S.month);
   $("monthSel").value = S.month;
   await loadCatalog(catalogFor(S.month));
 }
@@ -421,20 +419,33 @@ async function postWith(code, body, ms = 30000) {
 /* 서버 기록 + 아직 보내지 못한 이 폰의 변경 = 화면에 보이는 기록 */
 function merge() {
   let list = S.server.map(e => ({ ...e }));
-  for (const op of S.outbox) {
-    if (op.op === "add" && op.entry.m === S.month && !list.some(e => e.id === op.entry.id)) list.push({ ...op.entry, pending: true });
-    if (op.op === "edit") list = list.map(e => e.id === op.id ? { ...e, expr: op.expr, qty: op.qty, memo: op.memo, ...(op.zone !== undefined ? { zone: op.zone } : {}), pending: true,
-      edits: [...(e.edits || []), { expr: e.expr, qty: e.qty, memo: e.memo, at: op.at, by: op.by }] } : e);
-    if (op.op === "del") list = list.map(e => e.id === op.id ? { ...e, del: true, delBy: op.by, delAt: op.at, pending: true } : e);
-  }
+  for (const op of S.outbox) list = applyOp(list, op, { pending: true });
   S.entries = list.map(remap);
   // 검증도 아직 보내지 못한 것까지 합쳐서 보여준다
   S.ver = { ...S.vers };
-  for (const op of S.outbox) {
-    if (op.op === "ver") { if (op.on) S.ver[op.id] = { st: "맞음", expr: op.expr, zone: op.zone, by: op.by, at: op.at }; else delete S.ver[op.id] }
-    if (op.op === "edit" && op.ver) S.ver[op.id] = { st: "고침", expr: op.expr, zone: op.zone || "", from: op.from, by: op.by, at: op.at };
-    if (op.op === "add" && op.ver) S.ver[op.entry.id] = { st: "추가", expr: op.entry.expr, zone: op.entry.zone || "", by: op.entry.by, at: op.entry.ts };
-  }
+  for (const op of S.outbox) applyVer(S.ver, op);
+}
+/* 변경 한 건을 기록 목록·검증 표에 반영한다 (아직 안 보낸 것은 merge, 보낸 것은 keepSent 가 쓴다) */
+function applyOp(list, op, extra) {
+  if (op.op === "add") return op.entry.m === S.month && !list.some(e => e.id === op.entry.id) ? [...list, { ...op.entry, ...extra }] : list;
+  if (op.op === "edit") return list.map(e => e.id === op.id ? { ...e, expr: op.expr, qty: op.qty, memo: op.memo, ...(op.zone !== undefined ? { zone: op.zone } : {}), ...extra,
+    edits: [...(e.edits || []), { expr: e.expr, qty: e.qty, memo: e.memo, at: op.at, by: op.by }] } : e);
+  if (op.op === "del") return list.map(e => e.id === op.id ? { ...e, del: true, delBy: op.by, delAt: op.at, ...extra } : e);
+  return list;
+}
+function applyVer(ver, op) {
+  if (op.op === "ver") { if (op.on) ver[op.id] = { st: "맞음", expr: op.expr, zone: op.zone, by: op.by, at: op.at }; else delete ver[op.id] }
+  if (op.op === "edit" && op.ver) ver[op.id] = { st: "고침", expr: op.expr, zone: op.zone || "", from: op.from, by: op.by, at: op.at };
+  if (op.op === "add" && op.ver) ver[op.entry.id] = { st: "추가", expr: op.entry.expr, zone: op.entry.zone || "", by: op.entry.by, at: op.entry.ts };
+}
+/* 시트에 저장된 건은 새로 받기를 기다리지 않고 받아 둔 목록에 바로 넣는다 → 저장한 수량이 화면에서 잠깐이라도 사라지지 않는다 (2026-12-28).
+ * S.wv 는 '내가 바꾼 횟수': 새로 받는 사이에 바뀌었으면 그 응답은 예전 목록이므로 버린다 (refresh) */
+S.wv = 0; S.rseq = 0; S.rdone = 0;
+function keepSent(ops) {
+  if (!ops.length) return;
+  S.wv++;
+  for (const op of ops) { S.server = applyOp(S.server, op); applyVer(S.vers, op) }
+  store.set("rm-cache-" + S.month, S.server); store.set("rm-vers-" + S.month, S.vers);
 }
 /* 데이터가 바뀌었을 때만 다시 그린다 (주기적으로 새로 받아도 화면이 깜빡이지 않게) */
 function mergeAndRender(force) {
@@ -445,12 +456,15 @@ function mergeAndRender(force) {
 
 async function refresh() {
   if (!API || !S.code) { S.loaded = true; mergeAndRender(true); return }
-  const month = S.month;
+  const month = S.month, wv = S.wv, seq = ++S.rseq;
   try {
     const j = await apiGet({ action: "list", month });
     if (j.ok === false && j.error === "code") { openSetup("현장 코드가 맞지 않습니다. 다시 입력해 주세요."); return }
     if (j.ok === false && j.error === "wait") { toast(DLG_ERR.wait); S.loaded = true; mergeAndRender(); return }
     if (month !== S.month) return;
+    // 받는 사이에 내 저장이 끝났거나 더 나중 것을 이미 받았으면 예전 목록이라 버린다 (저장이 끝나면 flush 가 다시 받는다)
+    if (wv !== S.wv || seq < S.rdone) return;
+    S.rdone = seq;
     S.server = j.entries || [];
     S.locks = j.locks || {};
     S.mgrs = j.mgrs || {};
@@ -547,45 +561,64 @@ async function flush() {
     if (j.error === "pin" || j.error === "nopin") { openSetup((S.pin || j.error === "nopin" ? DLG_ERR[j.error] : "이제 담당자는 PIN을 넣어야 저장됩니다.") + " 이름을 고르고 PIN을 넣어 주세요. (보내지 못한 입력은 이 폰에 남아 있습니다)", true); return true }
     return false;
   };
-  // 한 건 결과: 보내는 사이 구역이 잠겼거나 담당자가 바뀌었으면 버리지 않고 따로 보관한다 (해결 후 다시 보내기)
+  // 한 건 결과 → "ok"(저장됨) · "wait"(폰에 두고 다시 보냄) · "keep"(따로 보관) · "drop"(버려도 되는 것)
+  // 보내는 사이 구역이 잠겼거나 담당자가 바뀌었으면 버리지 않고 따로 보관한다 (해결 후 다시 보내기).
+  // 시트가 한 건을 처리하다 낸 오류(server)도 버리지 않는다: 대기열에 두고 20초마다 다시 보내고, 5번 안 되면 따로 보관한다 (2026-12-28)
+  const opId = op => op.op === "add" ? op.entry.id : op.id;
+  const hold = new Map();    // 새 입력이 저장되지 않은 기록 → 뒤따르는 수정·삭제도 같은 곳에 둔다
+  const skip = new Set();    // 이번에는 더 보내지 않을 기록
   const one = (op, j) => {
-    if (j.ok !== false) return;
-    if (j.error === "locked") { S.rejected.push(op); toast("잠긴 구역이라 저장하지 못한 입력이 있습니다") }
-    else if (j.error === "notmgr") { S.rejected.push(op); toast("담당 구역이 아니라 저장하지 못한 입력이 있습니다") }
-    else if (j.error === "notver") { S.rejected.push(op); toast("검증 담당자가 아니라 저장하지 못한 확인이 있습니다") }
-    else if (j.error === "owner") toast("다른 사람이 입력한 기록은 수정·삭제할 수 없습니다");
-    else toast(`한 건을 저장하지 못했습니다 (${j.error}). 입력 내역을 확인해 주세요.`);
+    if (j.ok !== false) return "ok";
+    const id = opId(op);
+    if (op.op !== "add" && hold.has(id)) { const h = hold.get(id); if (h === "keep") { op.why = (S.rejected.find(o => o.op === "add" && o.entry.id === id) || {}).why; S.rejected.push(op) } return h }
+    let r = "keep";
+    if (j.error === "locked") toast("잠긴 구역이라 저장하지 못한 입력이 있습니다");
+    else if (j.error === "notmgr") toast("담당 구역이 아니라 저장하지 못한 입력이 있습니다");
+    else if (j.error === "notver") toast("검증 담당자가 아니라 저장하지 못한 확인이 있습니다");
+    else if (j.error === "owner") { toast("다른 사람이 입력한 기록은 수정·삭제할 수 없습니다"); return "drop" }
+    else if (j.error === "notfound") { toast("기록을 찾지 못해 고치지 못했습니다. 입력 내역을 확인해 주세요."); return "drop" }
+    else if (j.error === "server" && (op.tries = (op.tries || 0) + 1) < 5) { r = "wait"; toast("한 건을 아직 저장하지 못했습니다. 폰에 보관하고 다시 보냅니다.") }
+    else { op.why = j.error; toast("저장하지 못한 입력을 폰에 보관했습니다. 위 안내를 확인해 주세요.") }
+    if (op.op === "add") hold.set(id, r);
+    if (r === "keep") S.rejected.push(op);
+    return r;
   };
   try {
-    while (S.outbox.length) {
+    while (true) {
       const batch = !S.noBatch;
-      const ops = S.outbox.slice(0, batch ? BATCH : 1);
+      const ops = S.outbox.filter(o => !skip.has(opId(o))).slice(0, batch ? BATCH : 1);
+      if (!ops.length) break;
       let j;
       try {
         if (batch) j = await apiPost({ action: "batch", ops: ops.map(opBody) }, 90000);
         else { const b = opBody(ops[0]); b.action = b.op; delete b.op; j = await apiPost(b) }
       } catch { failed = true; break }  // 통신 실패·시간 초과: 대기열에 그대로 두고 다음에 다시 보낸다 (같은 건이 두 번 가도 시트는 한 번만 저장)
-      let n = 0;
+      let n = 0; const out = [];
       if (j.ok === false) {
         if (stopErr(j)) break;
         // 관리자 코드가 바뀌었으면 관리자 모드를 끄고 같은 건을 일반 권한으로 다시 보낸다
         if ((j.error === "admin" || j.error === "noadmin") && S.admin) { adminOff("관리자 코드가 맞지 않아 관리자 모드를 껐습니다"); continue }
         if (batch && (j.error === "action" || j.error === "entry")) { S.noBatch = true; continue }  // 예전 저장소: 한 건씩
         if (batch) { failed = true; toast(`보내지 못했습니다 (${j.error}). 잠시 뒤 다시 보냅니다.`); break }
-        one(ops[0], j); n = 1;
+        out.push(one(ops[0], j)); n = 1;
       } else if (batch) {
         const res = Array.isArray(j.results) ? j.results : [];
         n = Math.min(ops.length, res.length);
-        for (let i = 0; i < n; i++) one(ops[i], res[i] || {});
+        for (let i = 0; i < n; i++) out.push(one(ops[i], res[i] || {}));
         if (!n) { failed = true; break }
-      } else n = 1;
-      const done = new Set(ops.slice(0, n));
-      S.outbox = S.outbox.filter(o => !done.has(o)); saveOutbox(); sent += n;
+      } else { n = 1; out.push("ok") }
+      // 다시 보낼 것만 남긴다. 같은 기록의 더 나중 수정·삭제가 이미 저장됐으면 예전 수정은 다시 보내지 않는다 (새 값을 덮어쓰지 않게)
+      const later = i => ops.slice(i + 1, n).some((o, k) => out[i + 1 + k] === "ok" && opId(o) === opId(ops[i]) && ops[i].op !== "add");
+      const done = new Set(ops.slice(0, n).filter((o, i) => out[i] !== "wait" || later(i)));
+      ops.slice(0, n).forEach((o, i) => { if (out[i] === "wait") skip.add(opId(o)) });
+      S.outbox = S.outbox.filter(o => !done.has(o));
+      keepSent(ops.slice(0, n).filter((o, i) => out[i] === "ok")); saveOutbox(); sent += out.filter(x => x === "ok").length;
       renderBanners();
     }
   } finally { S.sending = false }
   S.online = !failed;
-  if (sent) await refresh(); else mergeAndRender();
+  mergeAndRender();
+  if (sent) await refresh();
 }
 
 function addEntry(data, ver) {
@@ -874,16 +907,16 @@ async function submitDlg() {
   if (kind === "admin") { S.admin = body.admin; store.set("rm-admin", S.admin); toast("관리자 모드를 켰습니다"); mergeAndRender(true); return }
   if (kind === "mgrs") {
     S.mgrs = j.mgrs || {}; store.set("rm-mgrs-" + S.month, S.mgrs);
-    toast("구역 담당자를 저장했습니다"); mergeAndRender(true); refresh(); return
+    S.wv++; toast("구역 담당자를 저장했습니다"); mergeAndRender(true); refresh(); return
   }
-  S.locks = j.locks || S.locks;
+  S.locks = j.locks || S.locks; S.wv++;
   store.set("rm-locks-" + S.month, S.locks);
   toast(kind === "lock" ? `${locName(loc)}을(를) 잠갔습니다` : `${locName(loc)} 잠금을 풀었습니다`);
   mergeAndRender(true);
   if (kind === "unlock" && S.rejected.some(op => opLoc(op) === loc)) toast("잠금 전에 저장하지 못한 입력이 있습니다. 위 안내에서 다시 보내기를 눌러 주세요.");
   refresh();
 }
-const opLoc = op => op.op === "add" ? op.entry.loc : (S.entries.find(e => e.id === op.id) || {}).loc;
+const opLoc = op => op.op === "add" ? op.entry.loc : (S.entries.find(e => e.id === op.id) || (S.rejected.find(o => o.op === "add" && o.entry.id === op.id) || {}).entry || {}).loc;
 
 /* ---------- 처음 설정: 현장 코드 → 그달 담당자 명단에서 이름 고르기 ---------- */
 /* 이름을 손으로 치면 담당자 명단과 한 글자만 달라도 입력이 막히므로, 명단에서 고르게 한다 */
@@ -1017,7 +1050,9 @@ function renderBanners() {
   else if (S.outbox.length) b.push(S.sending
     ? `<div class="banner warn"><span>보내는 중… <b>${S.outbox.length}건</b> 남음 (앱을 켜 둔 채 기다려 주세요)</span><button id="retry" disabled>보내는 중</button></div>`
     : `<div class="banner warn"><span>아직 보내지 못한 입력 ${S.outbox.length}건 (이 폰에 보관 중, 연결되면 자동 전송)</span><button id="retry">지금 보내기</button></div>`);
-  if (S.rejected.length) b.push(`<div class="banner warn"><span>잠긴 구역이거나 담당 구역이 아니라 저장하지 못한 입력 ${S.rejected.length}건 (${[...new Set(S.rejected.map(op => locName(opLoc(op))))].join(", ")}). 잠금 해제·담당자 지정 후 다시 보내세요.</span><button id="resend">다시 보내기</button><button id="dropRej">${S.dropRej ? "버리기 확인" : "버리기"}</button></div>`);
+  const errN = S.rejected.filter(op => op.why).length;  // 잠금·담당 문제가 아니라 시트 오류로 못 보낸 것
+  if (offMonth()) b.unshift(`<div class="banner month"><span>지금 <b>${esc(monthLabel(S.month))}</b>을 보고 있습니다. 이번 실사는 <b>${esc(monthLabel(nowMonth()))}</b>입니다.</span><button id="goMonth">${esc(monthLabel(nowMonth()).replace(/^\d+년 /, ""))}로 가기</button></div>`);
+  if (S.rejected.length) b.push(`<div class="banner warn"><span>${errN === S.rejected.length ? "저장소 오류로" : errN ? "잠금·담당 문제나 저장소 오류로" : "잠긴 구역이거나 담당 구역이 아니라"} 저장하지 못한 입력 ${S.rejected.length}건 (${[...new Set(S.rejected.map(op => locName(opLoc(op))).filter(Boolean))].join(", ")}). ${errN === S.rejected.length ? "이 폰에 보관 중입니다. 잠시 뒤 다시 보내세요." : "잠금 해제·담당자 지정 후 다시 보내세요."}</span><button id="resend">다시 보내기</button><button id="dropRej">${S.dropRej ? "버리기 확인" : "버리기"}</button></div>`);
   $("banners").innerHTML = b.join("");
 }
 /* 입력·입력 내역 탭 위의 구역 잠금 줄 */
@@ -1368,6 +1403,27 @@ function findDup(val) {
       && now - new Date(e.ts).getTime() < DUP_MS)
     .sort((a, b) => String(b.ts).localeCompare(String(a.ts)))[0] || null;
 }
+/* 그 장소 합계가 지난달의 3배 이상이 되면 저장 전에 한 번 묻는다 (2026-12-28 사용자 요청: 지난달 3배 이상일 때만).
+ * 지난달 기록이 없는 품목은 묻지 않는다. [네, 저장]을 누른 품목은 그때 합계의 3배가 될 때까지 다시 묻지 않는다 */
+const BIG_TIMES = 3, bigOk = new Map();  // "달|장소|행" → 맞다고 한 합계
+const locTotal = val => active().filter(e => e.loc === sheet.loc && e.r === sheet.it.r && (!sheet.editing || e.id !== sheet.editing.id)).reduce((s, e) => s + e.qty, 0) + val;
+function bigWhy(val) {
+  const pv = sheet.it ? prevQty(sheet.it, sheet.loc) : null;
+  if (!pv || !val) return null;
+  const tot = locTotal(val);
+  if (tot < Math.max(pv, bigOk.get(bigKey()) || 0) * BIG_TIMES) return null;
+  return { h: `지난달보다 많습니다. <b class="askz">${fmtInt(val)}</b>本이 맞나요?`, p: `지난달 ${locName(sheet.loc)}은 ${fmtInt(pv)}本이었습니다. 저장하면 ${tot !== val ? "합계 " : ""}${fmtInt(tot)}本(${(tot / pv).toFixed(1)}배)입니다.` };
+}
+const bigKey = () => `${S.month}|${sheet.loc}|${sheet.it?.r}`;
+function askQty(w) {
+  hideAskQty();
+  $("sheetRoot").insertAdjacentHTML("beforeend", `<div id="askQty"><div class="askclose-scrim" data-act="qtyfix"></div>
+    <div class="askclose" role="alertdialog" aria-modal="true" aria-labelledby="askQ"><h4 id="askQ">${w.h}</h4>
+      <p>${esc(w.p.trim())}</p>
+      <div class="bt"><button class="btn ghost" data-act="qtyok">네, 저장</button><button class="btn" data-act="qtyfix">수량 고치기</button></div></div></div>`);
+  $("askQty").querySelector('[data-act="qtyfix"].btn').focus();
+}
+const hideAskQty = () => $("askQty")?.remove();
 const minsAgo = ts => { const m = Math.floor((Date.now() - new Date(ts).getTime()) / 60000); return m < 1 ? "방금" : `${m}분 전에` };
 /* 키패드 입력 때는 창 전체를 다시 그리지 않고 숫자 칸과 저장 버튼만 바꾼다 (깜빡임 방지) */
 function updateDisplay() {
@@ -1420,6 +1476,7 @@ window.addEventListener("popstate", () => {
   if (zp) { zp.click(); pushSheetHist(); return }
   if ($("askClose")) { hideAsk(); pushSheetHist(); return }
   if ($("askZone")) { hideAskZone(); pushSheetHist(); return }
+  if ($("askQty")) { hideAskQty(); pushSheetHist(); return }
   if (sheetDirty()) { pushSheetHist(); tryClose(); return }
   closeSheet();
 });
@@ -1501,6 +1558,7 @@ function drawSheet() {
     <div class="sheet${anim}" id="sheetEl" role="dialog" aria-modal="true" aria-label="수량 입력">
       <div class="grab" aria-hidden="true"></div>
       <div class="sheet-head"><div>${head}</div><button class="x" data-act="close" aria-label="닫기">✕</button></div>
+      ${offMonth() ? `<div class="monthwarn">${esc(monthLabel(S.month))}에 저장됩니다. 이번 실사는 ${esc(monthLabel(nowMonth()))}입니다.</div>` : ""}
       ${sheet.custom ? `<div class="custom-fields"><input id="cname" placeholder="품명·규격 (예: ONE SHEET 63.5×480×)" value="${esc(sheet.cname)}"${sheet.editing ? " readonly" : ""}><input id="clen" inputmode="numeric" placeholder="길이(mm)" value="${esc(sheet.clen)}"${sheet.editing ? " readonly" : ""}></div>` : ""}
       ${sheet.ver ? `<div class="vsheet">${esc(locName(sheet.loc))} 검증 · ${sheet.editing ? `현장이 넣은 수량 <b>${esc(sheet.editing.expr)}${/[×+]/.test(sheet.editing.expr) ? " = " + fmtInt(sheet.editing.qty) : ""}本</b> · 실제로 센 수량을 넣으세요 (없으면 0)` : "빠진 품목 추가"}</div>` : sheetLocsHtml()}
       ${(!sheet.ver && blockHtml(sheet.loc)) || `
@@ -1558,6 +1616,8 @@ function saveSheet() {
   }
   // 다시 확인하지 않고 넘어온 경우(뒤로가기 등)에도 저장 전에 한 번 묻는다
   if (!sheet.editing && !sheet.ver && zoneStale(sheet.loc)) { updateDisplay(); askZone(sheet.loc, true); return }
+  // 고치는데 수량은 그대로(구역만 바꿈)면 묻지 않는다
+  if (sheet.bigOk !== sheet.expr && !(sheet.editing && val === sheet.editing.qty)) { const w = bigWhy(val); if (w) { updateDisplay(); askQty(w); return } }
   if (!sheet.editing && !sheet.ver && zoneOn()) seeZone(sheet.loc);
   const expr = sheet.expr;
   if (sheet.editing) {
@@ -1669,7 +1729,12 @@ document.addEventListener("click", ev => {
   if (t.id === "lockBtn") { openDlg("lock", S.loc); return }
   if (t.id === "unlockBtn") { openDlg("unlock", S.loc); return }
   if (t.id === "showDelA") { S.showDelA = !S.showDelA; t.setAttribute("aria-pressed", S.showDelA); renderAllLog(); return }
-  if (t.id === "resend") { S.outbox.push(...S.rejected); S.rejected = []; S.dropRej = false; saveOutbox(); renderBanners(); flush(); return }
+  if (t.id === "goMonth") {
+    const m = nowMonth();
+    if (![...$("monthSel").options].some(o => o.value === m)) { location.reload(); return }  // 앱을 오래 켜 두어 목록에 없는 달
+    $("monthSel").value = m; setMonth(m).catch(() => toast("품목 목록을 불러오지 못했습니다. 새로고침해 주세요.")); return
+  }
+  if (t.id === "resend") { S.rejected.forEach(op => { delete op.tries; delete op.why }); S.outbox.push(...S.rejected); S.rejected = []; S.dropRej = false; saveOutbox(); renderBanners(); flush(); return }
   if (t.id === "dropRej") {
     if (!S.dropRej) { S.dropRej = true; renderBanners(); return }
     S.rejected = []; S.dropRej = false; saveOutbox(); renderBanners(); return
@@ -1689,6 +1754,8 @@ document.addEventListener("click", ev => {
   if (t.dataset.act === "discard") { hideAsk(); closeSheet(); return }
   if (t.dataset.act === "zsame") { const save = $("askZone")?.dataset.save; seeZone(sheet.loc); hideAskZone(); if (save) saveSheet(); return }
   if (t.dataset.act === "zchange") { hideAskZone(); keepFields(); const loc = sheet.loc; pickZone(loc, curZone(loc), z => setZone(loc, z)); return }
+  if (t.dataset.act === "qtyfix") { hideAskQty(); return }
+  if (t.dataset.act === "qtyok") { hideAskQty(); sheet.bigOk = sheet.expr; const v = evalExpr(sheet.expr); if (sheet.it && v) bigOk.set(bigKey(), locTotal(v)); saveSheet(); return }
   if (t.dataset.act === "prevtoggle") { sheet.prevOpen = !sheet.prevOpen; sheet.confirmDel = null; drawPrev(); return }
   if (t.dataset.sloc) { sheet.loc = t.dataset.sloc; sheet.dup = null; keepFields(); drawSheet(); askZoneIfStale(); return }
   if (t.dataset.k) { if (Date.now() - keyPtrAt < 1500) return; keepFields(); press(t.dataset.k); return }  // 손가락으로 누른 건 pointerdown 에서 이미 받았다
@@ -1731,6 +1798,7 @@ document.addEventListener("keydown", ev => {
   if (!sheet) return;
   if ($("askClose")) { if (ev.key === "Escape") hideAsk(); return }
   if ($("askZone")) { if (ev.key === "Escape") hideAskZone(); return }
+  if ($("askQty")) { if (ev.key === "Escape") hideAskQty(); return }
   if (ev.target.tagName === "INPUT") return;
   if (/^[0-9]$/.test(ev.key)) press(ev.key);
   else if (ev.key === "*" || ev.key === "x") press("×");

@@ -435,3 +435,6 @@ html.big body { zoom: 1.2 }
 #xlCard .xlok { color: var(--ok) }
 #xlCard .xlbad { color: var(--danger, #c0392b) }
 #xlCard a.btn { display: block; text-align: center; text-decoration: none; margin: 8px 0; word-break: break-all }
+/* 이번 실사 달이 아닐 때 (2026-12-28) */
+.banner.month { background: var(--danger); color: #fff }
+.monthwarn { background: var(--danger); color: #fff; border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; font-size: 13.5px; font-weight: 700 }
