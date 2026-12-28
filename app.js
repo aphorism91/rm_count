@@ -642,7 +642,7 @@ function recentZones(loc) {
 /* 구역 키패드 띄우기. 입력 창 없이 떴을 때도 폰 뒤로가기로 키패드만 닫히게 '뒤로가기 한 칸'을 넣는다 (2026-12-28) */
 function zonePad(opt) {
   if (typeof window.openZonePad !== "function") { toast("구역 키패드를 불러오지 못했습니다. 앱을 닫았다가 다시 열어 주세요."); return }
-  window.openZonePad({ ...opt, onClose: () => { if (!sheet && sheetHist) { sheetHist = false; skipPop = true; history.back() } } });
+  window.openZonePad({ ...opt, onClose: () => { if (!sheet && !zl && sheetHist) { sheetHist = false; skipPop = true; history.back() } } });
   if (!sheet) pushSheetHist();
 }
 /* 구역 바꾸는 걸 잊는 실수 막기 (2026-12-28): 앱을 새로 열었거나 이 장소에 30분 넘게 안 넣었으면, 새로 넣을 때 "아직 구역 N인가요?"를 한 번 묻는다 */
@@ -672,7 +672,48 @@ function setZone(loc, z) {
 }
 function zoneBarHtml(loc) {
   const z = curZone(loc);
-  return `<div class="zonebar${z ? "" : " empty"}"><span class="zl">지금 구역<small>TAG NO.</small></span><b class="zv">${z ? esc(z) : "아직 안 정함"}</b><button id="zoneBtn">${z ? "구역 바꾸기" : "구역 정하기"}</button></div>`;
+  return `<div class="zonebar${z ? "" : " empty"}"><span class="zl">지금 구역<small>TAG NO.</small></span><b class="zv">${z ? esc(z) : "아직 안 정함"}</b><button id="zoneBtn">${z ? "구역 바꾸기" : "구역 정하기"}</button>${z ? (() => { const l = zlOf(loc, z); return `<button class="zcnt" data-zl="open">이 구역에 넣은 것 ${l.length}건 · ${fmtInt(l.reduce((s, e) => s + e.qty, 0))}本<span>보기 ›</span></button>` })() : ""}</div>`;
+}
+/* 지금 구역에 넣은 것 보기 (2026-12-28 사용자 요청): 지금 장소의 지금 구역 것만, 먼저 넣은 순서대로. 입력자 이름은 넣지 않는다.
+ * [구역 옮기기]는 이미 넣은 기록 한 건의 구역만 바꾼다 ('지금 구역'은 그대로). 고칠 수 있는 기록(canChange)에만 나온다 */
+let zl = null;  // {loc, z}
+const zlOf = (loc, z) => active().filter(e => e.loc === loc && (e.zone || "") === z).sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
+function openZl() { const z = curZone(S.loc); if (!z || sheet) return; zl = { loc: S.loc, z }; drawZl(); pushSheetHist() }
+function closeZl() {
+  if (!zl) return;
+  zl = null; drawZl();
+  if (sheetHist) { sheetHist = false; skipPop = true; history.back() }
+}
+function drawZl() {
+  let el = $("zlRoot");
+  if (!zl) { if (el) el.innerHTML = ""; return }
+  if (!el) { el = document.createElement("div"); el.id = "zlRoot"; document.body.appendChild(el) }
+  const list = zlOf(zl.loc, zl.z), top = el.querySelector(".sheet")?.scrollTop || 0;
+  el.innerHTML = `<div class="scrim" data-zl="close"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="이 구역에 넣은 것">
+    <div class="grab" aria-hidden="true"></div>
+    <div class="sheet-head"><div><h2>${esc(locName(zl.loc))} · 구역 <span class="zln">${esc(zl.z)}</span></h2><div class="zlm">다음 자리로 가기 전에 빠진 것이 없는지 보세요</div></div><button class="x" data-zl="close" aria-label="닫기">✕</button></div>
+    <div class="zls">${list.length}건 · ${fmtInt(list.reduce((s, e) => s + e.qty, 0))}本<small>먼저 넣은 순서</small></div>
+    ${list.map(e => { const it = entryItem(e); return `<div class="zrow"><button class="zi" data-zl="item" data-id="${esc(e.id)}"><span class="g">${esc(it ? grpLabel(it.grp) : "목록에 없는 품목")}</span><span class="n">${esc(it ? `${it.spec}${it.len ?? ""}` : entryLabel(e).replace(/^\[추가\] /, ""))}</span><span class="e">${esc(e.expr)} <small>· ${esc(fmtTime(e.ts).split(" ").pop())}</small></span></button>
+      <span class="zq"><b>${fmtInt(e.qty)}</b>${canChange(e) ? `<button class="mv" data-zl="move" data-id="${esc(e.id)}">구역 옮기기</button>` : ""}</span></div>` }).join("") || `<div class="empty">이 구역에 아직 넣은 것이 없습니다.</div>`}
+    <button class="btn zlok" data-zl="close">닫고 계속 입력</button></div>`;
+  el.querySelector(".sheet").scrollTop = top;
+}
+function zlClick(t) {
+  const act = t.dataset.zl;
+  if (act === "open") { openZl(); return }
+  if (act === "close") { closeZl(); return }
+  const e = S.entries.find(x => x.id === t.dataset.id && !x.del);
+  if (!zl || !e) return;
+  if (act === "item") { closeZl(); e.r != null ? openSheet(e.r) : openSheet(null, { cname: e.custom?.name || "", clen: e.custom?.len ? String(e.custom.len) : "" }); return }
+  if (act !== "move") return;
+  const from = e.zone || "";
+  zonePad({ title: "옮길 구역", place: `${entryLabel(e)} · ${fmtInt(e.qty)}本`, current: from, recent: recentZones(e.loc).filter(z => z !== from), onOk: z => {
+    const now = S.entries.find(x => x.id === e.id && !x.del);  // 번호를 넣는 사이 바뀌었을 수 있어 다시 찾는다
+    if (!now || !canChange(now)) { toast("이 기록은 옮길 수 없습니다"); return }
+    if (!z || z === (now.zone || "")) return;
+    editEntry(now, now.expr, now.qty, now.memo || "", z); renderAll();
+    toast(`구역 ${from || "없음"} → ${z} 로 옮겼습니다`);
+  } });
 }
 /* 구역별 실사표 인쇄 (print.js): 장소·구역마다 입력 한 건이 한 줄, 입력한 시간 순서대로, 입력식은 넣은 그대로 (사용자 요청 2026-12-01).
  * 같은 품목도 구역이 다르면 따로, 같은 구역에서 두 번 넣었으면 두 줄 */
@@ -1013,7 +1054,7 @@ $("setupForm").addEventListener("submit", async ev => {
 });
 
 /* ---------- 화면 ---------- */
-function renderAll() { renderPending = false; renderLocBar(); renderBanners(); renderSync(); renderTab(); if (sheet && !sheet.dirty) drawPrev() }
+function renderAll() { renderPending = false; renderLocBar(); renderBanners(); renderSync(); renderTab(); if (sheet && !sheet.dirty) drawPrev(); if (zl) drawZl() }
 /* 저장·주기적 새로 받기로 바뀐 화면은 '손이 쉴 때' 그린다 (2026-12-17).
  * 품목 목록(290여 개)을 통째로 새로 그리는 동안(폰에서 0.1~0.3초) 손가락이 닿아 있던 버튼이 바뀌면 누른 게 사라졌다.
  * 그래서 화면에 손가락이 닿아 있거나 방금 뗐을 때(0.3초), 입력 창이 열려 있을 때는 알림줄만 고치고 나머지는 미룬다 */
@@ -1376,7 +1417,7 @@ function sheetState() {
   return { val, num, ok };
 }
 function exprHtml() {
-  return sheet.expr ? esc(sheet.expr) : `<span class="ph">묶음 수량은 400 × 7 + 334 처럼 입력</span>`;
+  return sheet.expr ? (sheet.sel ? `<mark class="sel">${esc(sheet.expr)}</mark>` : esc(sheet.expr)) : `<span class="ph">묶음 수량은 400 × 7 + 334 처럼 입력</span>`;
 }
 function resHtml() {
   const { val, num, ok } = sheetState();
@@ -1384,7 +1425,8 @@ function resHtml() {
   if (!num) return `식이 끝나지 않았습니다${cmpHtml(null)}`;
   const wt = sheet.it && ok ? ` · ${fmt(weightOf(sheet.it, val))} kg` : "";
   const dup = sheet.dup ? `<div class="dupwarn">${minsAgo(sheet.dup.ts)} 같은 품목·구역에 ${fmtInt(val)}本을 이미 저장했습니다. 한 번 더 누르면 또 저장됩니다.</div>` : "";
-  return `= <b>${fmtInt(val)}</b> 本${wt}${cmpHtml(val)}${dup}`;
+  const sel = sheet.sel ? `<div class="selhint">숫자를 누르면 새로 씁니다 · 이어 쓰려면 + 또는 ×</div>` : "";
+  return `= <b>${fmtInt(val)}</b> 本${wt}${sel}${cmpHtml(val)}${dup}`;
 }
 /* 전월 비교: 이 구역에 이번 달 이미 넣은 수량 + 지금 값 을 지난달 이 구역 수량과 비교 (막지 않고 알려만 준다) */
 function cmpHtml(val) {
@@ -1424,7 +1466,7 @@ function bigWhy(val) {
 const bigKey = () => `${S.month}|${sheet.loc}|${sheet.it?.r}`;
 function askQty(w) {
   hideAskQty();
-  $("sheetRoot").insertAdjacentHTML("beforeend", `<div id="askQty"><div class="askclose-scrim" data-act="qtyfix"></div>
+  $("sheetRoot").insertAdjacentHTML("beforeend", `<div id="askQty" data-kind="${w.kind || "big"}"><div class="askclose-scrim" data-act="qtyfix"></div>
     <div class="askclose" role="alertdialog" aria-modal="true" aria-labelledby="askQ"><h4 id="askQ">${w.h}</h4>
       <p>${esc(w.p.trim())}</p>
       <div class="bt"><button class="btn ghost" data-act="qtyok">네, 저장</button><button class="btn" data-act="qtyfix">수량 고치기</button></div></div></div>`);
@@ -1467,6 +1509,23 @@ function tryClose() {
   $("askClose").querySelector('[data-act="keepon"].btn').focus();
 }
 const hideAsk = () => $("askClose")?.remove();
+/* 기록 [수정]: 넣던 수량이 있으면 말없이 지우지 않고 한 번 묻는다 (2026-12-28) */
+function startEdit(id) {
+  const e = S.entries.find(x => x.id === id && !x.del);
+  if (!sheet || !e || !canChange(e)) return;
+  keepFields(); sheet.editing = e; sheet.expr = e.expr; sheet.sel = true; sheet.dup = null; sheet.memo = e.memo || ""; sheet.zone = e.zone || ""; sheet.loc = e.loc; drawSheet();
+}
+function askEdit(id) {
+  hideAskEdit();
+  const { val, num } = sheetState();
+  const what = sheet.expr && (!sheet.editing || sheet.expr !== sheet.editing.expr) ? `${esc(sheet.expr)}${num && /[×+]/.test(sheet.expr) ? ` (${fmtInt(val)}本)` : num ? "本" : ""}을 아직 저장하지 않았습니다.` : "바꾼 구역을 아직 저장하지 않았습니다.";
+  $("sheetRoot").insertAdjacentHTML("beforeend", `<div id="askEdit" data-id="${esc(id)}"><div class="askclose-scrim" data-act="editno"></div>
+    <div class="askclose" role="alertdialog" aria-modal="true" aria-labelledby="askE"><h4 id="askE">넣던 것을 저장하지 않고 수정할까요?</h4>
+      <p>${what} 수정하면 지워집니다.</p>
+      <div class="bt"><button class="btn ghost danger" data-act="editok">버리고 수정</button><button class="btn" data-act="editno">계속 입력</button></div></div></div>`);
+  $("askEdit").querySelector('[data-act="editno"].btn').focus();
+}
+const hideAskEdit = () => $("askEdit")?.remove();
 /* 폰 뒤로가기 = 창 닫기: 창을 열 때 기록 한 칸을 넣어 두고, 뒤로가기가 오면 앱 대신 창을 닫는다 */
 let sheetHist = false, skipPop = false, wantPush = false;
 function pushSheetHist() {
@@ -1475,25 +1534,27 @@ function pushSheetHist() {
   try { history.pushState({ rmSheet: 1 }, ""); sheetHist = true } catch (_) { }
 }
 window.addEventListener("popstate", () => {
-  if (skipPop) { skipPop = false; if (wantPush) { wantPush = false; if (sheet || document.querySelector(".zpad-scrim")) pushSheetHist() } return }
+  if (skipPop) { skipPop = false; if (wantPush) { wantPush = false; if (sheet || zl || document.querySelector(".zpad-scrim")) pushSheetHist() } return }
   if (!sheetHist) return;
   sheetHist = false;
+  if (!sheet && zl) { const p = document.querySelector(".zpad-scrim"); if (p) { p.click(); pushSheetHist() } else closeZl(); return }
   if (!sheet) { document.querySelector(".zpad-scrim")?.click(); return }  // 목록·검증에서 띄운 구역 키패드
   const zp = document.querySelector(".zpad-scrim");  // 구역 키패드가 떠 있으면 그것만 닫는다
   if (zp) { zp.click(); pushSheetHist(); return }
   if ($("askClose")) { hideAsk(); pushSheetHist(); return }
   if ($("askZone")) { hideAskZone(); pushSheetHist(); return }
   if ($("askQty")) { hideAskQty(); pushSheetHist(); return }
+  if ($("askEdit")) { hideAskEdit(); pushSheetHist(); return }
   if (sheetDirty()) { pushSheetHist(); tryClose(); return }
   closeSheet();
 });
 /* 창 윗부분(제목 줄)을 아래로 끌어내리면 닫기 */
 let drag = null;
 document.addEventListener("pointerdown", ev => {
-  if (!sheet || ev.button > 0) return;
+  if ((!sheet && !zl) || ev.button > 0) return;
   const h = ev.target.closest?.(".grab, .sheet-head");
   if (!h || ev.target.closest("button")) return;
-  const el = $("sheetEl"); if (!el) return;
+  const el = sheet ? $("sheetEl") : h.closest("#zlRoot .sheet"); if (!el) return;
   drag = { y: ev.clientY, dy: 0, el, id: ev.pointerId };
   el.classList.add("drag");
 });
@@ -1506,7 +1567,7 @@ document.addEventListener("pointermove", ev => {
   if (!drag || ev.pointerId !== drag.id) return;
   const d = drag; drag = null;
   d.el.classList.remove("drag");
-  if (tp === "pointerup" && d.dy > 90) { d.el.style.transform = ""; tryClose(); return }
+  if (tp === "pointerup" && d.dy > 90) { d.el.style.transform = ""; sheet ? tryClose() : closeZl(); return }
   d.el.classList.add("back"); d.el.style.transform = "";
   setTimeout(() => d.el.classList.remove("back"), 200);
 }));
@@ -1590,7 +1651,9 @@ function drawSheet() {
 function prevBoxHtml() { const h = prevHtml(); return h ? `<div class="prev${sheet.prevOpen ? " open" : ""}" id="prevBox">${h}</div>` : `<div class="prev" id="prevBox" hidden></div>` }
 function press(k) {
   if (!sheet.ver && (isLocked(sheet.loc) || !canWrite(sheet.loc))) return;
-  let s = sheet.expr;
+  // [수정]을 누른 바로 뒤 첫 숫자는 예전 수량을 지우고 새로 쓴다 (2026-12-28: 235 뒤에 60 이 붙어 23560 이 저장되던 실수). + × ⌫ 는 이어서 고친다
+  let s = sheet.sel && /^\d$/.test(k) ? "" : sheet.expr;
+  sheet.sel = false;
   if (k === "back") s = s.slice(0, -1);
   else if (k === "clear") s = "";
   else if (k === "×" || k === "+") { if (!s || /[×+]$/.test(s)) return; s += k }
@@ -1623,6 +1686,11 @@ function saveSheet() {
   }
   // 다시 확인하지 않고 넘어온 경우(뒤로가기 등)에도 저장 전에 한 번 묻는다
   if (!sheet.editing && !sheet.ver && zoneStale(sheet.loc)) { updateDisplay(); askZone(sheet.loc, true); return }
+  // 수량 칸에 구역 번호를 넣은 것은 아닌지 (2026-12-28): 넣은 숫자가 이 기록의 구역 번호와 똑같으면 한 번 묻는다
+  if (zone && sheet.expr === zone && sheet.zoneOk !== zone && !(sheet.editing && val === sheet.editing.qty)) {
+    updateDisplay();
+    askQty({ kind: "zone", h: `수량이 <b class="askz">${fmtInt(val)}</b>本이 맞나요?`, p: `지금 구역 번호(${zone})와 같습니다. 구역 번호를 수량에 넣은 것은 아닌지 봐 주세요.` }); return;
+  }
   // 고치는데 수량은 그대로(구역만 바꿈)면 묻지 않는다
   if (sheet.bigOk !== sheet.expr && !(sheet.editing && val === sheet.editing.qty)) { const w = bigWhy(val); if (w) { updateDisplay(); askQty(w); return } }
   if (!sheet.editing && !sheet.ver && zoneOn()) seeZone(sheet.loc);
@@ -1670,8 +1738,9 @@ function toast(msg) {
 
 /* ---------- 이벤트 ---------- */
 document.addEventListener("click", ev => {
-  const t = ev.target.closest("button, [data-act]");
+  const t = ev.target.closest("button, [data-act], [data-zl]");
   if (!t) return;
+  if (t.dataset.zl) { zlClick(t); return }
   if (setup && t.dataset.nm !== undefined) {
     setup.manual = t.dataset.nm === ""; setup.pick = t.dataset.nm; $("setErr").textContent = ""; drawSetup();
     $(setup.manual ? "setName" : "setPin").focus();
@@ -1762,15 +1831,17 @@ document.addEventListener("click", ev => {
   if (t.dataset.act === "zsame") { const save = $("askZone")?.dataset.save; seeZone(sheet.loc); hideAskZone(); if (save) saveSheet(); return }
   if (t.dataset.act === "zchange") { hideAskZone(); keepFields(); const loc = sheet.loc; pickZone(loc, curZone(loc), z => setZone(loc, z)); return }
   if (t.dataset.act === "qtyfix") { hideAskQty(); return }
-  if (t.dataset.act === "qtyok") { hideAskQty(); sheet.bigOk = sheet.expr; const v = evalExpr(sheet.expr); if (sheet.it && v) bigOk.set(bigKey(), locTotal(v)); saveSheet(); return }
+  if (t.dataset.act === "qtyok") { const kind = $("askQty")?.dataset.kind; hideAskQty(); if (kind === "zone") { sheet.zoneOk = sheet.expr; saveSheet(); return } sheet.bigOk = sheet.expr; const v = evalExpr(sheet.expr); if (sheet.it && v) bigOk.set(bigKey(), locTotal(v)); saveSheet(); return }
   if (t.dataset.act === "prevtoggle") { sheet.prevOpen = !sheet.prevOpen; sheet.confirmDel = null; drawPrev(); return }
   if (t.dataset.sloc) { sheet.loc = t.dataset.sloc; sheet.dup = null; keepFields(); drawSheet(); askZoneIfStale(); return }
   if (t.dataset.k) { if (Date.now() - keyPtrAt < 1500) return; keepFields(); press(t.dataset.k); return }  // 손가락으로 누른 건 pointerdown 에서 이미 받았다
   if (t.dataset.act === "save") { keepFields(); t.disabled = true; saveSheet(); return }
-  if (t.dataset.act === "canceledit") { sheet.editing = null; sheet.expr = ""; drawSheet(); return }
+  if (t.dataset.act === "canceledit") { sheet.editing = null; sheet.sel = false; sheet.expr = ""; drawSheet(); return }
+  if (t.dataset.act === "editno") { hideAskEdit(); return }
+  if (t.dataset.act === "editok") { const id = $("askEdit")?.dataset.id; hideAskEdit(); startEdit(id); return }
   if (t.dataset.act === "zedit") { keepFields(); pickZone(sheet.loc, sheet.zone, z => { if (sheet) { sheet.zone = z; drawSheet() } }); return }
   if (t.dataset.act === "zset") { keepFields(); const loc = sheet.loc; pickZone(loc, curZone(loc), z => setZone(loc, z)); return }
-  if (t.dataset.edit) { const e = S.entries.find(x => x.id === t.dataset.edit); if (e && canChange(e)) { keepFields(); sheet.editing = e; sheet.expr = e.expr; sheet.memo = e.memo || ""; sheet.zone = e.zone || ""; sheet.loc = e.loc; drawSheet() } return }
+  if (t.dataset.edit) { sheetDirty() ? askEdit(t.dataset.edit) : startEdit(t.dataset.edit); return }
   if (t.dataset.del) { keepFields(); sheet.confirmDel = t.dataset.del; drawPrev(); return }
   if (t.dataset.delok) { const e = S.entries.find(x => x.id === t.dataset.delok); sheet.confirmDel = null; if (e && canChange(e)) deleteEntry(e); drawPrev(); return }
 });
@@ -1802,10 +1873,12 @@ document.addEventListener("change", ev => {
 document.addEventListener("keydown", ev => {
   if (dlg) { if (ev.key === "Enter") { ev.preventDefault(); submitDlg() } else if (ev.key === "Escape") closeDlg(); return }
   if ($("grpRoot").innerHTML && ev.key === "Escape") { closeGrp(); return }
+  if (zl && !sheet) { if (ev.key === "Escape" && !document.querySelector(".zpad-scrim")) closeZl(); return }
   if (!sheet) return;
   if ($("askClose")) { if (ev.key === "Escape") hideAsk(); return }
   if ($("askZone")) { if (ev.key === "Escape") hideAskZone(); return }
   if ($("askQty")) { if (ev.key === "Escape") hideAskQty(); return }
+  if ($("askEdit")) { if (ev.key === "Escape") hideAskEdit(); return }
   if (ev.target.tagName === "INPUT") return;
   if (/^[0-9]$/.test(ev.key)) press(ev.key);
   else if (ev.key === "*" || ev.key === "x") press("×");

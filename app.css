@@ -438,3 +438,23 @@ html.big body { zoom: 1.2 }
 /* 이번 실사 달이 아닐 때 (2026-12-28) */
 .banner.month { background: var(--danger); color: #fff }
 .monthwarn { background: var(--danger); color: #fff; border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; font-size: 13.5px; font-weight: 700 }
+/* 지금 구역에 넣은 것 보기 (2026-12-28) */
+.zonebar { flex-wrap: wrap }
+.zonebar .zcnt { flex: 1 0 100%; display: flex; justify-content: space-between; align-items: center; text-align: left; background: var(--key); color: var(--fg); font-size: 15px }
+.zonebar .zcnt span { color: var(--accent); font-size: 13.5px }
+.zln { color: var(--hl) }
+.zlm { color: var(--muted); font-size: 12.5px }
+.zls { margin: 10px 0 6px; font-size: 15px; font-weight: 700 }
+.zls small { margin-left: 6px; font-size: 12.5px; font-weight: 400; color: var(--muted) }
+.zrow { display: flex; gap: 10px; align-items: flex-end; padding: 8px 2px; border-top: 1px solid var(--line) }
+.zrow .zi { flex: 1; min-width: 0; display: grid; gap: 1px; text-align: left; background: none; border: 0; padding: 0; color: var(--fg); overflow-wrap: anywhere }
+.zrow .g { color: var(--muted); font-size: 12px }
+.zrow .n { font-size: 16px; font-weight: 700 }
+.zrow .e { font-size: 14px; color: var(--muted) }
+.zrow .zq { flex: none; display: grid; gap: 4px; justify-items: end }
+.zrow .zq b { font-family: var(--font-num); font-size: 18px }
+.zrow .mv { border: 1px solid var(--hl); color: var(--hl); background: none; border-radius: 8px; padding: 8px 10px; font-size: 13px; font-weight: 700 }
+.zlok { width: 100%; margin-top: 12px }
+/* [수정] 뒤 첫 숫자는 새로 쓴다는 표시 (2026-12-28) */
+.display .sel { background: var(--accent); color: #fff; border-radius: 4px; padding: 0 5px }
+.selhint { color: var(--accent); font-family: var(--font-body); font-size: 13px; font-weight: 700 }
