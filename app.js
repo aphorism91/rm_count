@@ -1469,7 +1469,7 @@ function askQty(w) {
   $("sheetRoot").insertAdjacentHTML("beforeend", `<div id="askQty" data-kind="${w.kind || "big"}"><div class="askclose-scrim" data-act="qtyfix"></div>
     <div class="askclose" role="alertdialog" aria-modal="true" aria-labelledby="askQ"><h4 id="askQ">${w.h}</h4>
       <p>${esc(w.p.trim())}</p>
-      <div class="bt"><button class="btn ghost" data-act="qtyok">네, 저장</button><button class="btn" data-act="qtyfix">수량 고치기</button></div></div></div>`);
+      <div class="bt"><button class="btn" data-act="qtyfix">수량 고치기</button><button class="btn ghost" data-act="qtyok">네, 저장</button></div></div></div>`);
   $("askQty").querySelector('[data-act="qtyfix"].btn').focus();
 }
 const hideAskQty = () => $("askQty")?.remove();
