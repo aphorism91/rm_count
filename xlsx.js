@@ -3,6 +3,7 @@
  *  - 장소 칸은 4행 머리글(야적장·태흥…)로 찾는다. 오른쪽 둘째 칸 머리글이 TAG NO. 면 거기에 구역 번호를 쉼표로 이어 넣는다.
  *  - 행 번호로 찾되, 그 행의 규격·길이가 다르면 같은 규격·길이 행을 다시 찾는다.
  *  - 수량 칸에 입력식 그대로 (여러 건이면 =400*7+334+120). 칠은 하지 않는다 (사용자 요청 2026-12-17).
+ *  - 구역이 여러 개라 길면 TAG NO. 칸 너비를 가장 긴 것에 맞춰 넓힌다. 이미 넓으면 그대로 (2026-12-28).
  *  - 맨 뒤에 '모바일입력내역'(전체 기록), '추가품목(모바일)'(목록에 없던 품목) 시트를 붙인다.
  * 엑셀 파일(zip) 안에서 바꾸는 칸의 글자만 고치고 나머지(서식·수식·그림·다른 시트)는 그대로 둔다. 바깥 라이브러리 없이 브라우저 기능만 쓴다.
  * 파일은 이 폰·PC 안에서만 만들어지고 어디에도 보내지 않는다. */
@@ -116,6 +117,25 @@
     if (rest) throw new Error("row");
     return head + cells.map(c => c.xml).join("") + "</row>";
   }
+  /* 칸 너비를 need({열번호: 최소 너비})만큼 넓힌다. 줄이지는 않는다. 여러 열을 묶은 <col min max> 는 그 열만 떼어 낸다 */
+  function widenCols(xml, need) {
+    const cols = Object.keys(need).map(Number).sort((a, b) => a - b); if (!cols.length) return xml;
+    const m = xml.match(/<cols>([\s\S]*?)<\/cols>/), fmtPr = (xml.match(/<sheetFormatPr\b[^>]*>/) || [""])[0];
+    const base = Number(attr(fmtPr, "defaultColWidth")) || 8.89;
+    const list = m ? [...m[1].matchAll(/<col\b([^>]*?)\/?>/g)].map(x => ({ min: Number(attr(x[1], "min")), max: Number(attr(x[1], "max")), a: x[1] })) : [];
+    for (const c of cols) {
+      const i = list.findIndex(x => x.min <= c && c <= x.max), o = i >= 0 ? list[i] : null;
+      if ((o ? Number(attr(o.a, "width")) || base : base) >= need[c]) continue;
+      const a = (o ? o.a : "").replace(/\s(?:width|customWidth|bestFit)="[^"]*"/g, "") + ` width="${need[c]}" customWidth="1"`;
+      const parts = [{ min: c, max: c, a }];
+      if (o && o.min < c) parts.unshift({ min: o.min, max: c - 1, a: o.a });
+      if (o && o.max > c) parts.push({ min: c + 1, max: o.max, a: o.a });
+      if (o) list.splice(i, 1, ...parts); else list.push(...parts);
+    }
+    list.sort((p, q) => p.min - q.min);
+    const out = `<cols>${list.map(x => `<col min="${x.min}" max="${x.max}"${x.a.replace(/\s(?:min|max)="[^"]*"/g, "")}/>`).join("")}</cols>`;
+    return m ? xml.replace(m[0], () => out) : xml.replace(/<sheetData\b/, () => out + "<sheetData");
+  }
   const sheetXml = (rows, widths) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rows.map((row, ri) => `<row r="${ri + 1}">${row.map((v, ci) => {
     const ref = colName(ci + 1) + (ri + 1);
     if (v === null || v === undefined || v === "") return "";
@@ -186,7 +206,7 @@
       const k = row + "|" + e.loc; if (!cells.has(k)) cells.set(k, { row, loc: e.loc, es: [] }); cells.get(k).es.push(e);
     }
     // 칸 고치기
-    const edits = {}, overwritten = [], noTag = new Set(), skipped = [];
+    const edits = {}, overwritten = [], noTag = new Set(), skipped = [], tagW = {};
     const put = (r, c, make) => { (edits[r] = edits[r] || {})[c] = make };
     for (const { row, loc, es } of cells.values()) {
       const { col, tag } = cols[loc];
@@ -199,12 +219,14 @@
       if (zones.length) {
         if (tag) {
           const ot = rows[row] && rows[row][tag]; if (ot && ot.v !== null && ot.v !== "") overwritten.push(colName(tag) + row);
+          tagW[tag] = Math.max(tagW[tag] || 0, Math.min(255, Math.round((zones.join(",").length * 0.95 + 2.7) * 100) / 100));
           put(row, tag, (ref, s) => `<c r="${ref}"${s ? ` s="${s}"` : ""} t="inlineStr"><is><t>${xe(zones.join(","))}</t></is></c>`);
         } else noTag.add(opts.locName(loc));
       }
     }
     // 고칠 행은 모두 위에서 읽은 행(규격·길이가 있는 품목 행)이다
     xml = xml.replace(ROW_RE, m => { const r = Number(attr(m.slice(0, m.indexOf(">")), "r")); return edits[r] ? editRow(m, r, edits[r]) : m });
+    xml = widenCols(xml, tagW);
     await setText(shE, xml);
 
     // 열 때 다시 계산하게 하고, 계산 순서 기록(calcChain)은 지운다 (바뀐 칸 때문에 엑셀이 '복구'를 묻지 않게)
