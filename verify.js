@@ -115,7 +115,7 @@
     if (act === "zfix" && e) {
       // 수량은 맞는데 자재에 붙은 구역 번호가 다를 때: 구역만 바꾸고 확인 처리 (현장이 넣은 구역은 수정이력에 남는다)
       if (!canVerify()) { toast("검증 담당자나 관리자만 할 수 있습니다"); return }
-      window.openZonePad({ title: "실제 구역 번호", place: `${locName(e.loc)} · ${entryLabel(e)}`, current: e.zone || "", recent: recentZones(e.loc), onOk: z => {
+      zonePad({ title: "실제 구역 번호", place: `${locName(e.loc)} · ${entryLabel(e)}`, current: e.zone || "", recent: recentZones(e.loc), onOk: z => {
         if (z === (e.zone || "")) { setVer(e, true); toast("구역이 같아 [맞음]으로 확인했습니다"); return }
         editEntry(e, e.expr, e.qty, e.memo || "", z, true);
       } });
@@ -126,8 +126,9 @@
     if (act === "pick") { const r = t.dataset.r === "" ? null : Number(t.dataset.r); closePick(); openSheet(r, { ver: true, loc: S.loc, zone: pz }); return }
     if (act === "find") {
       // 현장에서 자재에 붙은 번호를 보고 찾는다. 앱에 없는 번호면 빠진 입력이므로 바로 추가하게 한다
-      window.openZonePad({ title: "구역 번호로 찾기", place: `${locName(S.loc)} · 자재에 붙은 번호`, current: "", recent: [], onOk: z => {
-        if (groups().some(g => g[0] === z)) { S.vz = z; window.renderVerify(); top(); return }
+      zonePad({ check: false, title: "구역 번호로 찾기", place: `${locName(S.loc)} · 자재에 붙은 번호`, current: "", recent: [], onOk: z => {
+        const hit = groups().find(g => g[0] === z || window.normZone(g[0]) === z);
+        if (hit) { S.vz = hit[0]; window.renderVerify(); top(); return }
         toast(`${locName(S.loc)}에 구역 ${z} 입력이 없습니다. 빠진 품목이면 골라서 넣어 주세요.`); openPick(z);
       } });
     }

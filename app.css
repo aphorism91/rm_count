@@ -367,6 +367,8 @@ html.big body { zoom: 1.2 }
 .zpad-disp span { font-size: 14px; color: var(--muted) }
 .zpad-disp b { font-family: var(--font-num); font-size: 30px; color: var(--hl) }
 .zpad-disp b i { font-style: normal; font-size: 18px; color: var(--muted); font-weight: 500 }
+.zpad-warn { margin-top: 8px; font-size: 14px; font-weight: 700; color: var(--warn) }
+.askz { color: var(--hl); font-family: var(--font-num); font-size: 22px }
 .zpad-cur { margin-top: 6px; font-size: 13px; color: var(--muted) }
 .zpad-cur b { color: var(--fg); font-family: var(--font-num) }
 .zpad-recent { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: var(--muted) }

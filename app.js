@@ -606,12 +606,33 @@ function recentZones(loc) {
   return active().filter(e => e.loc === loc && e.zone).sort((a, b) => String(b.ts).localeCompare(String(a.ts)))
     .map(e => e.zone).filter(z => !seen.has(z) && seen.add(z));
 }
-function pickZone(loc, cur, onOk) {
+/* 구역 키패드 띄우기. 입력 창 없이 떴을 때도 폰 뒤로가기로 키패드만 닫히게 '뒤로가기 한 칸'을 넣는다 (2026-12-28) */
+function zonePad(opt) {
   if (typeof window.openZonePad !== "function") { toast("구역 키패드를 불러오지 못했습니다. 앱을 닫았다가 다시 열어 주세요."); return }
-  window.openZonePad({ title: "구역(TAG NO.) 정하기", place: `${locName(loc)} · ${monthLabel(S.month)}`, current: cur, recent: recentZones(loc), onOk });
+  window.openZonePad({ ...opt, onClose: () => { if (!sheet && sheetHist) { sheetHist = false; skipPop = true; history.back() } } });
+  if (!sheet) pushSheetHist();
+}
+/* 구역 바꾸는 걸 잊는 실수 막기 (2026-12-28): 앱을 새로 열었거나 이 장소에 30분 넘게 안 넣었으면, 새로 넣을 때 "아직 구역 N인가요?"를 한 번 묻는다 */
+try { history.scrollRestoration = "manual" } catch (_) { }  // 뒤로가기 한 칸을 되돌릴 때 화면이 튀지 않게
+const ZONE_ASK_MS = 30 * 60 * 1000, zoneSeen = {};
+const seeZone = loc => { zoneSeen[zoneKey(loc)] = Date.now() };
+const zoneStale = loc => zoneOn() && !!curZone(loc) && Date.now() - (zoneSeen[zoneKey(loc)] || 0) > ZONE_ASK_MS;
+function askZone(loc, thenSave) {
+  hideAskZone();
+  const z = curZone(loc);
+  $("sheetRoot").insertAdjacentHTML("beforeend", `<div id="askZone"${thenSave ? ' data-save="1"' : ""}><div class="askclose-scrim"></div>
+    <div class="askclose" role="alertdialog" aria-modal="true" aria-labelledby="askZ"><h4 id="askZ">아직 구역 <b class="askz">${esc(z)}</b>인가요?</h4>
+      <p>${esc(locName(loc))} · 자리를 옮겼으면 구역을 바꿔 주세요.</p>
+      <div class="bt"><button class="btn ghost" data-act="zchange">구역 바꾸기</button><button class="btn" data-act="zsame">네, ${esc(z)}</button></div></div></div>`);
+  $("askZone").querySelector('[data-act="zsame"]').focus();
+}
+const hideAskZone = () => $("askZone")?.remove();
+function pickZone(loc, cur, onOk) {
+  zonePad({ title: "구역(TAG NO.) 정하기", place: `${locName(loc)} · ${monthLabel(S.month)}`, current: cur, recent: recentZones(loc), onOk });
 }
 function setZone(loc, z) {
-  store.set(zoneKey(loc), z);
+  store.set(zoneKey(loc), z); seeZone(loc);
+  if (sheet) sheet.dup = null;
   if (S.tab === "input") renderLockBar();
   if (sheet) drawSheet();
   toast(`${locName(loc)} 지금 구역: ${z}`);
@@ -1295,7 +1316,9 @@ function openSheet(row, opts = {}) {
   drawSheet(); pushSheetHist();
   // 반기 실사인데 이 장소 구역을 아직 안 정했으면 구역 키패드부터 띄운다
   if (zoneOn() && !sheet.ver && canWrite(sheet.loc) && !isLocked(sheet.loc) && !curZone(sheet.loc)) { const loc = sheet.loc; pickZone(loc, "", z => setZone(loc, z)) }
+  else askZoneIfStale();
 }
+function askZoneIfStale() { if (sheet && !sheet.ver && !sheet.editing && canWrite(sheet.loc) && !isLocked(sheet.loc) && zoneStale(sheet.loc)) askZone(sheet.loc) }
 /* 입력 창 안 구역 표시. 고칠 때는 그 기록의 구역만 바꾸고,
  * 새로 넣을 때 [구역 바꾸기]를 누르면 이 장소의 '지금 구역'이 바뀐다 (2026-12-18: 창을 닫고 위에서 바꿀 필요 없게) */
 function zoneLineHtml() {
@@ -1334,13 +1357,13 @@ function cmpHtml(val) {
   const how = !big ? "" : tot >= pv * 2 ? ` · 지난달의 ${(tot / pv).toFixed(1)}배, 확인해 주세요` : ` · 지난달의 ${Math.round(tot / pv * 100)}%, 확인해 주세요`;
   return `<div class="cmpline${big ? " big" : ""}">지난달 ${fmtInt(pv)} → 저장하면 ${others ? "합계 " : ""}${fmtInt(tot)} (${d >= 0 ? "+" : ""}${fmtInt(d)})${how}</div>`;
 }
-/* 두 번 누름 방지: 10분 안에 내가 같은 품목·구역·수량을 저장한 기록 */
+/* 두 번 누름 방지: 10분 안에 내가 같은 장소·구역·품목·수량을 저장한 기록. 구역이 다르면 다른 자리라 묻지 않는다 (2026-12-28) */
 const DUP_MS = 10 * 60 * 1000;
 function findDup(val) {
   if (sheet.editing) return null;
   const cname = sheet.custom ? (($("cname")?.value ?? sheet.cname) || "").trim() : null;
-  const now = Date.now();
-  return active().filter(e => e.loc === sheet.loc && e.by === S.me && e.qty === val
+  const now = Date.now(), z = sheet.ver ? sheet.zone || "" : curZone(sheet.loc);
+  return active().filter(e => e.loc === sheet.loc && e.by === S.me && e.qty === val && (!zoneOn() || (e.zone || "") === z)
       && (sheet.custom ? e.custom?.name === cname : e.r === sheet.it.r)
       && now - new Date(e.ts).getTime() < DUP_MS)
     .sort((a, b) => String(b.ts).localeCompare(String(a.ts)))[0] || null;
@@ -1364,16 +1387,19 @@ function closeSheet() {
 }
 /* 닫기 (2026-12-17): 바깥 누르기·✕·끌어내리기·폰 뒤로가기·Esc 는 모두 여기로 온다.
  * 넣던 수량이 있으면 바로 닫지 않고 "버릴까요?"를 한 번 묻는다. 비어 있으면 바로 닫는다. [저장]은 묻지 않고 닫는다 */
-const sheetDirty = () => !!sheet && !!sheet.expr && (!sheet.editing || sheet.expr !== sheet.editing.expr);
+// 기록의 구역만 고치고 저장하지 않은 것도 묻는다 (2026-12-28)
+const zoneDirty = () => !!sheet && !!sheet.editing && (sheet.zone || "") !== (sheet.editing.zone || "");
+const sheetDirty = () => !!sheet && (zoneDirty() || !!sheet.expr && (!sheet.editing || sheet.expr !== sheet.editing.expr));
 function tryClose() {
   if (!sheet) return;
   if ($("askClose")) return;
   if (!sheetDirty()) { closeSheet(); return }
   keepFields();
   const { val, num } = sheetState();
+  const onlyZ = zoneDirty() && sheet.expr === sheet.editing.expr;
   $("sheetRoot").insertAdjacentHTML("beforeend", `<div id="askClose"><div class="askclose-scrim" data-act="keepon"></div>
-    <div class="askclose" role="alertdialog" aria-modal="true" aria-labelledby="askT"><h4 id="askT">넣던 수량을 버릴까요?</h4>
-      <p>${esc(sheet.expr)}${num ? ` (${fmtInt(val)}本)` : ""}을 아직 저장하지 않았습니다.</p>
+    <div class="askclose" role="alertdialog" aria-modal="true" aria-labelledby="askT"><h4 id="askT">${onlyZ ? "바꾼 구역을 저장하지 않고 끝낼까요?" : "넣던 수량을 저장하지 않고 끝낼까요?"}</h4>
+      <p>${onlyZ ? `구역 ${esc(sheet.editing.zone || "없음")} → ${esc(sheet.zone || "없음")}, 아직 저장하지 않았습니다. 계속하려면 [${saveLabel()}]을 눌러 주세요.` : `${esc(sheet.expr)}${num ? ` (${fmtInt(val)}本)` : ""}을 아직 저장하지 않았습니다.`}</p>
       <div class="bt"><button class="btn ghost danger" data-act="discard">버리고 닫기</button><button class="btn" data-act="keepon">계속 입력</button></div></div></div>`);
   $("askClose").querySelector('[data-act="keepon"].btn').focus();
 }
@@ -1386,12 +1412,14 @@ function pushSheetHist() {
   try { history.pushState({ rmSheet: 1 }, ""); sheetHist = true } catch (_) { }
 }
 window.addEventListener("popstate", () => {
-  if (skipPop) { skipPop = false; if (wantPush) { wantPush = false; if (sheet) pushSheetHist() } return }
-  if (!sheet || !sheetHist) return;
+  if (skipPop) { skipPop = false; if (wantPush) { wantPush = false; if (sheet || document.querySelector(".zpad-scrim")) pushSheetHist() } return }
+  if (!sheetHist) return;
   sheetHist = false;
+  if (!sheet) { document.querySelector(".zpad-scrim")?.click(); return }  // 목록·검증에서 띄운 구역 키패드
   const zp = document.querySelector(".zpad-scrim");  // 구역 키패드가 떠 있으면 그것만 닫는다
   if (zp) { zp.click(); pushSheetHist(); return }
   if ($("askClose")) { hideAsk(); pushSheetHist(); return }
+  if ($("askZone")) { hideAskZone(); pushSheetHist(); return }
   if (sheetDirty()) { pushSheetHist(); tryClose(); return }
   closeSheet();
 });
@@ -1528,6 +1556,9 @@ function saveSheet() {
       return;
     }
   }
+  // 다시 확인하지 않고 넘어온 경우(뒤로가기 등)에도 저장 전에 한 번 묻는다
+  if (!sheet.editing && !sheet.ver && zoneStale(sheet.loc)) { updateDisplay(); askZone(sheet.loc, true); return }
+  if (!sheet.editing && !sheet.ver && zoneOn()) seeZone(sheet.loc);
   const expr = sheet.expr;
   if (sheet.editing) {
     const e = sheet.editing;
@@ -1656,8 +1687,10 @@ document.addEventListener("click", ev => {
   if (t.dataset.act === "close") { tryClose(); return }
   if (t.dataset.act === "keepon") { hideAsk(); return }
   if (t.dataset.act === "discard") { hideAsk(); closeSheet(); return }
+  if (t.dataset.act === "zsame") { const save = $("askZone")?.dataset.save; seeZone(sheet.loc); hideAskZone(); if (save) saveSheet(); return }
+  if (t.dataset.act === "zchange") { hideAskZone(); keepFields(); const loc = sheet.loc; pickZone(loc, curZone(loc), z => setZone(loc, z)); return }
   if (t.dataset.act === "prevtoggle") { sheet.prevOpen = !sheet.prevOpen; sheet.confirmDel = null; drawPrev(); return }
-  if (t.dataset.sloc) { sheet.loc = t.dataset.sloc; sheet.dup = null; keepFields(); drawSheet(); return }
+  if (t.dataset.sloc) { sheet.loc = t.dataset.sloc; sheet.dup = null; keepFields(); drawSheet(); askZoneIfStale(); return }
   if (t.dataset.k) { if (Date.now() - keyPtrAt < 1500) return; keepFields(); press(t.dataset.k); return }  // 손가락으로 누른 건 pointerdown 에서 이미 받았다
   if (t.dataset.act === "save") { keepFields(); t.disabled = true; saveSheet(); return }
   if (t.dataset.act === "canceledit") { sheet.editing = null; sheet.expr = ""; drawSheet(); return }
@@ -1697,6 +1730,7 @@ document.addEventListener("keydown", ev => {
   if ($("grpRoot").innerHTML && ev.key === "Escape") { closeGrp(); return }
   if (!sheet) return;
   if ($("askClose")) { if (ev.key === "Escape") hideAsk(); return }
+  if ($("askZone")) { if (ev.key === "Escape") hideAskZone(); return }
   if (ev.target.tagName === "INPUT") return;
   if (/^[0-9]$/.test(ev.key)) press(ev.key);
   else if (ev.key === "*" || ev.key === "x") press("×");

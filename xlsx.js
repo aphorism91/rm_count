@@ -4,6 +4,7 @@
  *  - 행 번호로 찾되, 그 행의 규격·길이가 다르면 같은 규격·길이 행을 다시 찾는다.
  *  - 수량 칸에 입력식 그대로 (여러 건이면 =400*7+334+120). 칠은 하지 않는다 (사용자 요청 2026-12-17).
  *  - 구역이 여러 개라 길면 TAG NO. 칸 너비를 가장 긴 것에 맞춰 넓힌다. 이미 넓으면 그대로 (2026-12-28).
+ *  - TAG NO. 칸은 글자 서식(@)으로 바꾼다. 칸을 열었다 닫거나 손으로 12-1 을 넣어도 숫자·날짜로 바뀌지 않게 (2026-12-28).
  *  - 맨 뒤에 '모바일입력내역'(전체 기록), '추가품목(모바일)'(목록에 없던 품목) 시트를 붙인다.
  * 엑셀 파일(zip) 안에서 바꾸는 칸의 글자만 고치고 나머지(서식·수식·그림·다른 시트)는 그대로 둔다. 바깥 라이브러리 없이 브라우저 기능만 쓴다.
  * 파일은 이 폰·PC 안에서만 만들어지고 어디에도 보내지 않는다. */
@@ -205,6 +206,17 @@
       if (!cols[e.loc]) { noCol.push(e); continue }
       const k = row + "|" + e.loc; if (!cells.has(k)) cells.set(k, { row, loc: e.loc, es: [] }); cells.get(k).es.push(e);
     }
+    // TAG NO. 칸 글자 서식: 지금 서식(테두리·글꼴…)을 그대로 베끼고 표시 형식만 글자(49 = @)로
+    const stE = get("xl/styles.xml"); let stx = stE ? await entryText(stE) : "", xfs = null; const txtOf = {};
+    const xm = stx.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/);
+    if (xm) xfs = xm[1].match(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g) || [];
+    const txtStyle = s => {
+      if (!xfs || !xfs.length) return s;
+      const i = Number(s || 0); if (i in txtOf) return txtOf[i];
+      if (!xfs[i]) return s;
+      const x = xfs[i].replace(/^<xf\b[^>]*?(?=\/?>)/, h => h.replace(/\s(?:numFmtId|applyNumberFormat)="[^"]*"/g, "").replace(/^<xf/, '<xf numFmtId="49" applyNumberFormat="1"'));
+      xfs.push(x); return (txtOf[i] = String(xfs.length - 1));
+    };
     // 칸 고치기
     const edits = {}, overwritten = [], noTag = new Set(), skipped = [], tagW = {};
     const put = (r, c, make) => { (edits[r] = edits[r] || {})[c] = make };
@@ -220,14 +232,21 @@
         if (tag) {
           const ot = rows[row] && rows[row][tag]; if (ot && ot.v !== null && ot.v !== "") overwritten.push(colName(tag) + row);
           tagW[tag] = Math.max(tagW[tag] || 0, Math.min(255, Math.round((zones.join(",").length * 0.95 + 2.7) * 100) / 100));
-          put(row, tag, (ref, s) => `<c r="${ref}"${s ? ` s="${s}"` : ""} t="inlineStr"><is><t>${xe(zones.join(","))}</t></is></c>`);
+          put(row, tag, (ref, s) => `<c r="${ref}" s="${txtStyle(s) || 0}" t="inlineStr"><is><t>${xe(zones.join(","))}</t></is></c>`);
         } else noTag.add(opts.locName(loc));
       }
+    }
+    // 비어 있는 TAG NO. 칸도 글자 서식으로 (나중에 손으로 넣을 때 날짜로 바뀌지 않게). 품목 행의 빈 칸만, 있는 값·수식은 안 건드린다
+    const tagCols = Object.keys(h4).map(Number).filter(c => headKey(h4[c].v).startsWith("TAGNO"));
+    for (const list of byKey.values()) for (const { r } of list) for (const c of tagCols) {
+      const o = rows[r][c];
+      if (o && !o.body && !(edits[r] && edits[r][c])) put(r, c, (ref, s) => `<c r="${ref}" s="${txtStyle(s) || 0}"/>`);
     }
     // 고칠 행은 모두 위에서 읽은 행(규격·길이가 있는 품목 행)이다
     xml = xml.replace(ROW_RE, m => { const r = Number(attr(m.slice(0, m.indexOf(">")), "r")); return edits[r] ? editRow(m, r, edits[r]) : m });
     xml = widenCols(xml, tagW);
     await setText(shE, xml);
+    if (Object.keys(txtOf).length) await setText(stE, stx.replace(xm[0], () => `${xm[0].slice(0, xm[0].indexOf(">") + 1).replace(/count="\d+"/, `count="${xfs.length}"`)}${xfs.join("")}</cellXfs>`));
 
     // 열 때 다시 계산하게 하고, 계산 순서 기록(calcChain)은 지운다 (바뀐 칸 때문에 엑셀이 '복구'를 묻지 않게)
     wbx = /<calcPr\b/.test(wbx) ? wbx.replace(/<calcPr\b([^>]*?)\s*(\/?)>/, (m, a, sl) => `<calcPr${a.replace(/\s*fullCalcOnLoad="[^"]*"/, "")} fullCalcOnLoad="1"${sl ? "/" : ""}>`)

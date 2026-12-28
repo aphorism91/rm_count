@@ -149,10 +149,12 @@
   /* 구역(TAG NO.) 정하기 키패드 (2026-12-01, 반기 실사용)
    * 폰 기본 키보드를 띄우지 않고 앱 자체 키패드(숫자와 -)로만 받는다. 일부 폰에서 키보드 입력칸이 안 넘어가던 문제와
    * 수량 칸에 구역을 잘못 넣는 실수를 막으려고, 구역은 입력 창이 아니라 이 창에서만 바꾼다.
-   * openZonePad({ title, place, current, recent:[...], onOk(zone) }) */
+   * openZonePad({ title, place, current, recent:[...], onOk(zone), onClose(), check:false }) */
+  /* 구역 번호 정리 (2026-12-28): 앞의 0 과 끝의 - 를 뗀다. 05 와 5, 12- 와 12 가 다른 구역으로 갈라지지 않게 */
+  window.normZone = z => String(z ?? "").trim().split("-").filter(Boolean).map(x => /^\d+$/.test(x) ? x.replace(/^0+(?=\d)/, "") : x).join("-");
   window.openZonePad = function (opt) {
     document.getElementById("zonePad")?.remove();
-    let val = "";
+    let val = "", warn = false, ptrAt = 0, lp = null;
     const el = document.createElement("div");
     el.id = "zonePad";
     const keys = [["7", "8", "9", "back"], ["4", "5", "6", "-"], ["1", "2", "3", "clear"]];
@@ -163,6 +165,7 @@
       <div class="zpad" role="dialog" aria-modal="true" aria-label="구역 정하기">
         <div class="zpad-h"><div><b>${esc(opt.title || "구역 정하기")}</b><small>${esc(opt.place || "")}</small></div><button class="zpad-x" data-zact="x" aria-label="닫기">✕</button></div>
         <div class="zpad-disp"><span>구역</span><b id="zpVal"></b></div>
+        <div class="zpad-warn" id="zpWarn" hidden></div>
         ${opt.current ? `<div class="zpad-cur">지금 구역 <b>${esc(opt.current)}</b> · 그대로 두려면 [닫기]</div>` : `<div class="zpad-cur">담당자가 정한 구역 번호를 넣으세요 (꼬리표 대신)</div>`}
         ${recent.length ? `<div class="zpad-recent"><span>최근</span>${recent.map(z => `<button class="chip" data-zpick="${esc(z)}">${esc(z)}</button>`).join("")}</div>` : ""}
         <div class="keys">${keys.map(r => r.map(k => `<button class="${cls(k)}" data-zk="${k}">${label(k)}</button>`).join("")).join("")}
@@ -171,24 +174,39 @@
     document.body.appendChild(el);
     const draw = () => {
       el.querySelector("#zpVal").innerHTML = val ? esc(val) : `<i>${opt.current ? esc(opt.current) + " →" : "예: 102"}</i>`;
-      el.querySelector('[data-zact="ok"]').disabled = !val;
+      const b = el.querySelector('[data-zact="ok"]'), w = el.querySelector("#zpWarn");
+      b.disabled = !window.normZone(val); b.textContent = warn ? "이 번호가 맞음" : "확인";
+      w.hidden = !warn; w.textContent = warn ? `구역 번호가 깁니다 (${window.normZone(val)}). 수량을 넣은 것은 아닌지 확인해 주세요.` : "";
     };
-    const close = () => { el.remove(); document.removeEventListener("keydown", onKey, true) };
+    const close = () => { clearTimeout(lp); el.remove(); document.removeEventListener("keydown", onKey, true); opt.onClose && opt.onClose() };
+    // 숫자가 4자리 넘게 이어지면(수량을 잘못 넣은 경우) 한 번 묻는다. 이미 쓰고 있는 구역이면 묻지 않는다
+    const isLong = z => opt.check !== false && /\d{4}/.test(z) && z !== opt.current && !(opt.recent || []).includes(z);
+    const okTyped = () => { const z = window.normZone(val); if (!z) return; if (!warn && isLong(z)) { warn = true; draw(); return } ok(z) };
     const ok = z => { z = String(z || "").trim().slice(0, 30); if (!z) return; close(); opt.onOk && opt.onOk(z) };
     const press = k => {
+      warn = false;
       if (k === "back") val = val.slice(0, -1);
       else if (k === "clear") val = "";
       else if (k === "-") { if (val && !val.endsWith("-") && val.length < 30) val += "-" }
       else if (val.length < 30) val += k;
       draw();
     };
+    // 숫자는 손가락이 닿는 순간 받는다 (수량 키패드와 같게, 2026-12-28). 뒤따르는 click 은 무시. ⌫ 는 0.5초 누르면 다 지움
+    el.addEventListener("pointerdown", ev => {
+      const t = ev.button > 0 ? null : ev.target.closest("[data-zk]");
+      if (!t) return;
+      ptrAt = Date.now(); press(t.dataset.zk);
+      clearTimeout(lp);
+      if (t.dataset.zk === "back") lp = setTimeout(() => { press("clear"); navigator.vibrate?.(30) }, 500);
+    });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(n => el.addEventListener(n, () => clearTimeout(lp)));
     el.addEventListener("click", ev => {
       ev.stopPropagation();
       const t = ev.target.closest("[data-zk], [data-zact], [data-zpick]");
       if (!t) return;
-      if (t.dataset.zk) press(t.dataset.zk);
+      if (t.dataset.zk) { if (Date.now() - ptrAt > 1500) press(t.dataset.zk) }
       else if (t.dataset.zpick) ok(t.dataset.zpick);
-      else if (t.dataset.zact === "ok") ok(val);
+      else if (t.dataset.zact === "ok") okTyped();
       else if (t.dataset.zact === "x") close();
     });
     // PC 키보드도 받는다 (뒤의 입력 창 키패드로 새지 않게 먼저 가로챈다)
@@ -196,7 +214,7 @@
       const m = { Backspace: "back", Delete: "clear", "-": "-" };
       if (/^\d$/.test(ev.key)) press(ev.key);
       else if (m[ev.key]) press(m[ev.key]);
-      else if (ev.key === "Enter") ok(val);
+      else if (ev.key === "Enter") okTyped();
       else if (ev.key === "Escape") close();
       else return;
       ev.preventDefault(); ev.stopPropagation();
