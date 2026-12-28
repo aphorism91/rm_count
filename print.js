@@ -11,6 +11,8 @@
  *   sum: {headers, widths, numCols} + 구역마다 section.sum = [[칸...]] → 표 아래 '품목별 합계' (같은 품목은 합쳐서)
  *   locSum: {장소: {rows, total}} → 장소 맨 뒤 '전체 합계' (sum 머리글 그대로)
  *   위 선택 줄: 장소·구역 고르기, 구역 순서, 품목별 합계·장소 전체 합계·중량 보이기(머리글에 '중량'인 칸), 구역마다 새 쪽.
+ *   items: [{loc, locName, locOrder, zone, ts, key, ord, grp, name, expr, qty, kg}] 가 있으면 [구역별/품목별] 버튼이 생긴다 (2026-12-28, 원자재만).
+ *     품목별 = 품목마다 (장소)·구역·입력식·수량·중량과 합계. 입력자 이름은 넣지 않는다 (사용자 요청)
  *   (맨 앞 구역 목록은 2026-12-09 넣었다가 같은 날 사용자 요청으로 뺌)
  */
 (function () {
@@ -44,6 +46,15 @@
   #zonePrint .zs table { font-size: 11px } #zonePrint .zs th { background: #f7f7f7 }
   #zonePrint.pp .zone.on ~ .zone.on { break-before: page }
   #zonePrint .zone.off { display: none }
+  #zonePrint .seg { display: inline-flex; border: 1px solid #1f5fbf; border-radius: 6px; overflow: hidden }
+  #zonePrint .zp-bar .seg button { border: 0; border-radius: 0; background: #fff; color: #1f5fbf; font-weight: 700; padding: 6px 14px } #zonePrint .zp-bar .seg button[aria-pressed="true"] { background: #1f5fbf; color: #fff }
+  #zonePrint:not(.byitem) .mi, #zonePrint.byitem .mz { display: none } #zonePrint .zp-bar select { max-width: 230px }
+  #zonePrint .pit td, #zonePrint .pit th { vertical-align: middle; padding: 4px 7px }
+  #zonePrint .pit tbody { break-inside: avoid; border-top: 2px solid #111; border-bottom: 2px solid #111 }
+  #zonePrint .pi-nm b { display: block; font-size: 14px } #zonePrint .pi-nm span { color: #444; font-size: 11px }
+  #zonePrint .pi-l b { display: block; font-size: 13px } #zonePrint .pi-l span { color: #444; font-size: 11px } #zonePrint .pi-lf td { border-top: 1.5px solid #555 }
+  #zonePrint .pi-z { font-weight: 700; font-size: 14px } #zonePrint .pi-ex { font-size: 14px }
+  #zonePrint .pi-sum td { background: #f0f0f0; font-weight: 700 } #zonePrint .pi-sum td.num { font-size: 13px }
   @media print {
     @page { size: A4; margin: 12mm }
     html.zp-printing body > *:not(#zonePrint) { display: none !important }
@@ -93,17 +104,19 @@
     el.id = "zonePrint";
     // 위 선택 줄: 장소·구역 고르기, 구역 순서, 품목별 합계·장소 전체 합계·중량 보이기, 구역마다 새 쪽 (2026-12-09)
     const hasSum = secs.some(s => s.sum && s.sum.length) && opt.sum, hasLoc = !!(opt.locSum && opt.sum), hasWt = W.length > 0;
-    el.innerHTML = `<div class="zp-bar"><b>${esc(opt.title)} 구역별 실사표</b><span>${esc(opt.month)} · 출력 ${stamp}</span>
+    el.innerHTML = `<div class="zp-bar"><b>${esc(opt.title)} ${opt.items ? "" : "구역별 "}실사표</b><span>${esc(opt.month)} · 출력 ${stamp}</span>
+      ${opt.items ? `<span class="seg"><button data-md="z" aria-pressed="true">구역별</button><button data-md="i" aria-pressed="false">품목별</button></span>` : ""}
       <label>장소 <select class="zp-loc"><option value="">전체</option>${locs.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join("")}</select></label>
-      <label>구역 <select class="zp-zone"></select></label>
-      <label>구역 순서 <select class="zp-ord"><option value="num">구역 번호순</option><option value="time">입력한 순서</option></select></label>
-      ${hasSum ? `<label><input type="checkbox" class="zp-sum" checked> 품목별 합계</label>` : ""}
-      ${hasLoc ? `<label><input type="checkbox" class="zp-ls" checked> 장소 전체 합계</label>` : ""}
+      ${opt.items ? `<label class="mi">품목군 <select class="zp-grp"></select></label><label class="mi">품목 <select class="zp-item"></select></label>` : ""}
+      <label class="mz">구역 <select class="zp-zone"></select></label>
+      <label class="mz">구역 순서 <select class="zp-ord"><option value="num">구역 번호순</option><option value="time">입력한 순서</option></select></label>
+      ${hasSum ? `<label class="mz"><input type="checkbox" class="zp-sum" checked> 품목별 합계</label>` : ""}
+      ${hasLoc ? `<label class="mz"><input type="checkbox" class="zp-ls" checked> 장소 전체 합계</label>` : ""}
       ${hasWt ? `<label><input type="checkbox" class="zp-wt" checked> 중량</label>` : ""}
-      <label><input type="checkbox" class="zp-pp"> 구역마다 새 쪽</label>
+      <label class="mz"><input type="checkbox" class="zp-pp"> 구역마다 새 쪽</label>
       <button class="zp-go">인쇄</button><button class="zp-x">닫기</button>
-      <small>PC에서 열면 깔끔하게 인쇄됩니다. 인쇄 창에서 'PDF로 저장'도 됩니다. 같은 품목도 구역이 다르면 따로 나옵니다.</small></div>
-      <main>${body}${locs.map(locSum).join("")}</main>`;
+      <small>PC에서 열면 깔끔하게 인쇄됩니다. 인쇄 창에서 'PDF로 저장'도 됩니다. <span class="mz">같은 품목도 구역이 다르면 따로 나옵니다.</span><span class="mi">한 품목이 어느 구역에 몇 本씩 있는지 모아서 나옵니다.</span></small></div>
+      <main class="mz">${body}${locs.map(locSum).join("")}</main>${opt.items ? `<main class="mi zp-items"></main>` : ""}`;
     document.body.appendChild(el);
     const $q = c => el.querySelector(c);
     // 구역 고르기: 장소를 고르면 그 장소 구역만, 전체면 '장소 구역'으로. 구역 하나를 고르면 장소 전체 합계는 숨긴다
@@ -120,7 +133,43 @@
       });
     };
     fillZones();
-    $q(".zp-loc").onchange = () => { fillZones(); filter() };
+    $q(".zp-loc").onchange = () => { fillZones(); filter(); if (opt.items) { fillItems(); drawItems() } };
+    /* 품목별 표 (2026-12-28): 장소·품목군·품목을 고를 때마다 다시 그린다 */
+    const inLoc = () => { const lv = $q(".zp-loc").value; return (opt.items || []).filter(x => !lv || x.loc === lv) };
+    const fillSel = (sel, pairs) => { const old = sel.value; sel.innerHTML = `<option value="">전체</option>` + pairs.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join(""); sel.value = pairs.some(p => p[0] === old) ? old : "" };
+    const fillItems = () => {
+      const list = inLoc().slice().sort((a, b) => a.ord - b.ord);
+      fillSel($q(".zp-grp"), [...new Map(list.map(x => [x.grp, x.grp])).entries()]);
+      const gv = $q(".zp-grp").value;
+      fillSel($q(".zp-item"), [...new Map(list.filter(x => !gv || x.grp === gv).map(x => [x.key, (gv ? "" : x.grp + " ") + x.name])).entries()]);
+    };
+    const nf = n => Math.round(n).toLocaleString("ko-KR"), kf = n => (Math.round(n * 10) / 10).toLocaleString("ko-KR");
+    const drawItems = () => {
+      const lv = $q(".zp-loc").value, gv = $q(".zp-grp").value, iv = $q(".zp-item").value;
+      const list = inLoc().filter(x => (!gv || x.grp === gv) && (!iv || x.key === iv));
+      const by = new Map(); for (const x of list) { if (!by.has(x.key)) by.set(x.key, []); by.get(x.key).push(x) }
+      const qs = a => a.reduce((s, x) => s + x.qty, 0), ks = a => a.reduce((s, x) => s + (x.kg || 0), 0), kt = a => a.some(x => x.kg != null) ? kf(ks(a)) : "";
+      const tb = [...by.values()].sort((a, b) => a[0].ord - b[0].ord || natural(a[0].key, b[0].key)).map(L => {
+        L.sort((a, b) => a.locOrder - b.locOrder || (a.zone === "" ? 1 : 0) - (b.zone === "" ? 1 : 0) || natural(a.zone, b.zone) || String(a.ts || "").localeCompare(String(b.ts || "")));
+        const many = L.length > 1, nl = new Set(L.map(x => x.loc)).size, nz = new Set(L.map(x => x.loc + "|" + x.zone)).size;
+        return `<tbody>${L.map((x, i) => {
+          const p = L[i - 1], fl = !p || p.loc !== x.loc, fz = fl || p.zone !== x.zone, ll = L.filter(y => y.loc === x.loc), lz = ll.filter(y => y.zone === x.zone);
+          return `<tr class="${!lv && fl && i ? "pi-lf" : ""}">${i ? "" : `<td class="pi-nm" rowspan="${L.length + (many ? 1 : 0)}"><b>${esc(x.name)}</b><span>${esc(x.grp)}</span></td>`}${!lv && fl ? `<td class="pi-l" rowspan="${ll.length}"><b>${esc(x.locName)}</b>${ll.length > 1 ? `<span>소계 ${nf(qs(ll))}本</span>` : ""}</td>` : ""}${fz ? `<td class="pi-z" rowspan="${lz.length}">${esc(x.zone || "없음")}</td>` : ""}<td class="pi-ex">${esc(x.expr)}</td><td class="num">${nf(x.qty)}</td><td class="num wt">${x.kg == null ? "" : kf(x.kg)}</td></tr>`;
+        }).join("")}${many ? `<tr class="pi-sum"><td colspan="${lv ? 2 : 3}">합계 · ${lv ? "" : `장소 ${nl}곳 · `}구역 ${nz}곳 · ${L.length}건</td><td class="num">${nf(qs(L))}</td><td class="num wt">${kt(L)}</td></tr>` : ""}</tbody>`;
+      }).join("");
+      const ws = lv ? [31, 13, 29, 13, 14] : [26, 15, 12, 22, 12, 13], hs = ["품목", ...(lv ? [] : ["장소"]), "구역", "입력식", "수량(本)", "중량(kg)"];
+      $q(".zp-items").innerHTML = !list.length ? `<p class="empty">고른 조건에 맞는 입력이 없습니다.</p>` : `<section class="pit"><div class="zh"><h2>${esc(lv ? list[0].locName : "전체 장소")}<span>품목별</span></h2><div class="zm">${esc(opt.title)} · ${esc(opt.month)} · 품목 ${by.size}개 · ${list.length}건 · 합계 ${nf(qs(list))}本<span class="wt"> · ${kf(ks(list))} kg</span></div></div>
+        <table class="fix"><colgroup>${ws.map((x, j) => `<col class="${j === ws.length - 1 ? "wt" : ""}" style="width:${x}%">`).join("")}</colgroup><thead><tr>${hs.map((h, j) => `<th class="${j === hs.length - 1 ? "wt" : ""}">${h}</th>`).join("")}</tr></thead>${tb}</table></section>`;
+    };
+    if (opt.items) {
+      fillItems(); drawItems();
+      $q(".zp-grp").onchange = () => { fillItems(); drawItems() };
+      $q(".zp-item").onchange = drawItems;
+      el.querySelectorAll("[data-md]").forEach(b => b.onclick = () => {
+        el.classList.toggle("byitem", b.dataset.md === "i"); el.scrollTop = 0;
+        el.querySelectorAll("[data-md]").forEach(x => x.setAttribute("aria-pressed", x === b));
+      });
+    }
     $q(".zp-zone").onchange = filter;
     $q(".zp-pp").onchange = e => el.classList.toggle("pp", e.target.checked);
     if (hasSum) $q(".zp-sum").onchange = e => el.classList.toggle("nosum", !e.target.checked);

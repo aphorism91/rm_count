@@ -702,7 +702,14 @@ function printZones() {
   // 장소 전체 합계: 장소 맨 뒤에 그 장소 모든 구역을 품목별로 합쳐서 (사용자 요청 2026-12-09)
   const locSum = {};
   for (const l of new Set(active().map(e => e.loc))) locSum[l] = sumOf(active().filter(e => e.loc === l));
-  window.openZonePrint({ title: SITE.title, month: monthLabel(S.month), headers: ["입력 시각", "품목군", "규격·길이", "입력식", "수량(本)", "중량(kg)"], numCols: [4, 5],
+  // 품목별로도 뽑는다 (2026-12-28 사용자 요청): 품목마다 장소·구역별 입력식. 입력자 이름은 넣지 않는다
+  const items = active().map(e => {
+    const it = entryItem(e), c = e.custom;
+    return { loc: e.loc, locName: locName(e.loc), locOrder: order(e.loc), zone: e.zone || "", ts: e.ts, expr: e.expr, qty: e.qty,
+      key: it ? "r" + it.r : "c" + (c?.name || "") + "|" + (c?.len || ""), ord: it ? it.r : 1e9, kg: it ? weightOf(it, e.qty) : null,
+      grp: it ? grpLabel(it.grp) : "[추가품목]", name: it ? `${it.spec}${it.len ?? ""}` : `${c?.name || e.spec || ""}${c?.len ? " × " + c.len : ""}` };
+  });
+  window.openZonePrint({ items, title: SITE.title, month: monthLabel(S.month), headers: ["입력 시각", "품목군", "규격·길이", "입력식", "수량(本)", "중량(kg)"], numCols: [4, 5],
     widths: [12, 24, 20, 17, 10, 12], sum: { headers: ["품목군", "규격·길이", "건수", "합계(本)", "중량(kg)"], widths: [34, 28, 10, 13, 15], numCols: [2, 3, 4] }, locSum, sections });
 }
 /* 품목별 합계: 같은 품목을 여러 번 넣었으면 합쳐서 건수·수량·중량 (구역 표 아래, 장소 전체 합계에 씀, 2026-12-09) */
@@ -1307,8 +1314,8 @@ function renderSum() {
       <tfoot><tr><td>계</td><td></td><td class="num">${tot.n}</td><td class="num">${touched}</td><td class="num">${fmtInt(tot.qty)}</td><td class="num">${fmt(tot.wt)}</td>${canVerify() ? `<td class="num">${vc()}</td>` : ""}<td>${nLocked}/${LOCS.length} 잠김</td></tr></tfoot>
     </table></div>
     <div class="card">
-      <h2>구역별 실사표 인쇄</h2>
-      <p>장소 → 구역별로 입력값을 표로 뽑습니다(같은 품목도 구역이 다르면 따로). 반기 회계법인 실사 때 꼬리표 대신 대조용으로 씁니다. PC에서 열면 깔끔하게 인쇄되고 PDF로도 저장됩니다.</p>
+      <h2>구역별·품목별 실사표 인쇄</h2>
+      <p>장소 → 구역별로 입력값을 표로 뽑습니다(같은 품목도 구역이 다르면 따로). 열린 창 위의 <b>[품목별]</b>을 누르면 한 품목이 어느 구역에 몇 本씩 있는지 입력식과 같이 나옵니다. 반기 회계법인 실사 때 꼬리표 대신 대조용으로 씁니다. PC에서 열면 깔끔하게 인쇄되고 PDF로도 저장됩니다.</p>
       <button class="btn" id="zonePrintBtn">구역별 실사표 열기</button>
     </div>
     <div class="card">
