@@ -28,8 +28,8 @@
   #zonePrint .zp-bar small { color: #555; flex-basis: 100% }
   #zonePrint main { padding: 10px 14px }
   #zonePrint .zone { margin: 0 0 16px; break-inside: avoid }
-  #zonePrint .zh { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; border-bottom: 2px solid #111; padding-bottom: 3px; margin-bottom: 4px }
-  #zonePrint .zh h2 { margin: 0; font-size: 16px; color: #111 } #zonePrint .zh h2 span { margin-left: 8px; padding: 1px 8px; border: 2px solid #111; border-radius: 4px; font-size: 15px }
+  #zonePrint .zh { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; border-bottom: 2px solid #111; padding: 5px 0 4px; margin-bottom: 4px }
+  #zonePrint .zh h2 { margin: 0; font-size: 16px; color: #111 } #zonePrint .zh h2 span { display: inline-block; line-height: 1.35; margin-left: 8px; padding: 1px 8px; border: 2px solid #111; border-radius: 4px; font-size: 15px }
   #zonePrint .zm { color: #444; font-size: 11px }
   #zonePrint .zh h2 small.zw { margin-left: 8px; font-size: 11px; font-weight: 400; color: #555 }
   #zonePrint table { width: 100%; border-collapse: collapse; background: #fff; font-size: 12px }
